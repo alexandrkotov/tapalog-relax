@@ -1,0 +1,10 @@
+{
+  "name": "Tapalog Relax · Audio test",
+  "short_name": "Relax P0",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#0c1825",
+  "background_color": "#07121c",
+  "icons": [{"src":"./moon.svg","type":"image/svg+xml","sizes":"any"}]
+}

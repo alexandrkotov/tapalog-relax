@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0c1825">
+<link rel="manifest" href="./app.webmanifest">
+<link rel="icon" href="./moon.svg">
+<title>Tapalog Relax · Проверка звука</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#07121c;color:#eff7fa;font:16px system-ui,sans-serif;color-scheme:dark}
+main{max-width:480px;margin:auto;padding: max(16px,env(safe-area-inset-top)) 22px max(18px,env(safe-area-inset-bottom));background:linear-gradient(#11253b,#07121c 76%);min-height:100svh}
+header,footer,label,nav{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{font-weight:600;letter-spacing:.03em}small,footer,p{font-size:13px;line-height:1.5;color:#adc5d7}
+svg{width:100%;display:block;max-height:23svh;margin:10px auto}
+h1{margin:0;font-size:25px;font-weight:550;letter-spacing:-.03em}p{margin:6px 0 13px}
+fieldset{border:none;margin:0;padding:0}label{min-height:45px;display:grid;grid-template-columns:65px 1fr 40px}output{font-size:14px;text-align:right;font-variant-numeric:tabular-nums;color:#bcdfdd}
+input{width:100%;min-width:0;margin:0;accent-color:#8cdbd3;height:40px}
+nav{margin:14px 0;gap:7px}button{font:inherit;border:none;cursor:pointer;min-height:46px;border-radius:18px;flex:1;background:#1c3143;color:inherit}
+[aria-pressed=true]{background:#244e59;color:#b0f7ea;box-shadow:inset 0 0 0 1px #7ac5c5}
+#play{background:#a2e0d8;color:#0c2730;font-weight:650;flex:2}button:disabled{opacity:.42;cursor:default}
+progress{display:block;width:100%;height:6px;accent-color:#8cdbd3}footer{margin-top:9px;font-size:12px}
+#msg{min-height:38px}time{font-variant-numeric:tabular-nums}button:focus-visible{outline:3px solid #ffdda1}
+</style>
+<main>
+<header>Tapalog Relax <small>Аудиотест · P0</small></header>
+<svg viewBox="0 0 400 150" aria-hidden="true">
+<defs>
+<radialGradient id="halo"><stop stop-color="#ffeac9" stop-opacity=".4"/><stop offset="1" stop-color="#578bbd" stop-opacity="0"/></radialGradient>
+<linearGradient id="water" x2="0" y2="1"><stop stop-color="#286072"/><stop offset="1" stop-color="#0d1f30"/></linearGradient>
+<path id="pine" d="M0 0l-7 18h4l-8 13h6l-9 15h12v6h4v-6h12L5 31h6L3 18h4Z"/>
+</defs>
+<circle cx="263" cy="48" r="95" fill="url(#halo)"/><circle cx="263" cy="48" r="21" fill="#ffe6bb"/>
+<path fill="#375471" d="M0 61L42 38 101 74 155 46 224 90 315 54 400 94V120H0Z"/>
+<path fill="#214053" d="M0 58L112 90 181 75 246 99 324 85 400 46V115H0Z"/>
+<path fill="url(#water)" d="M0 102H400V150H0Z"/>
+<path stroke="#fbe1ae" opacity=".6" stroke-linecap="round" d="M249 106h28m-35 4h19m4 2h18m-30 5h17m-29 5h16m8 4h9m-20 7h14"/>
+<g fill="#0c2030"><path d="M0 90Q48 95 159 117L0 145ZM400 84L301 115 400 130Z"/>
+<use href="#pine" x="23" y="47"/><use href="#pine" x="48" y="61"/><use href="#pine" x="73" y="53"/><use href="#pine" x="92" y="70"/><use href="#pine" x="369" y="52"/><use href="#pine" x="389" y="39"/></g>
+<path fill="#fff1c1" d="M80 18h2v2h-2zM137 31h2v2h-2zM190 12h2v2h-2zM329 29h2v2h-2zM219 46h2v2h-2z"/>
+</svg>
+<h1>Звук под блокировкой</h1>
+<p>Выбери смесь и нажми «Начать». Когда услышишь звук, заблокируй iPhone боковой кнопкой. Во второй половине сеанса громкость плавно снизится до нуля.</p>
+<fieldset id="mix" aria-label="Синтезированные дорожки и время">
+<label>Дождь<input type="range" value="65"><output>65%</output></label>
+<label>Прибой<input type="range" value="40"><output>40%</output></label>
+<label>Лес<input type="range" value="25"><output>25%</output></label>
+<nav aria-label="Длительность"><button data-sec="30" aria-pressed="false">30 сек</button><button data-sec="120" aria-pressed="true">2 мин</button><button data-sec="300" aria-pressed="false">5 мин</button></nav>
+</fieldset>
+<progress max="120" value="0" aria-label="Ход сеанса"></progress>
+<footer><time>0:00 / 2:00</time><span id="cache">Проверка офлайн-режима</span></footer>
+<nav><button id="play">Начать</button><button id="stop" disabled>Сброс</button></nav>
+<p id="msg" role="status">Тестовые звуки синтезированы. Громкость регулируется кнопками телефона. Начни с тихого уровня.</p>
+<audio preload="auto"></audio>
+</main>
+<script type="module">
+import {render} from './mix.mjs';
+const $ = s => document.querySelector(s);
+const audio = $('audio'), play = $('#play'), stop = $('#stop'), mix = $('#mix');
+const inputs = [...document.querySelectorAll('input')];
+const say = text => $('#msg').textContent = text;
+let length = 120, url = '', run = 0;
+function time(t) {
+  return Math.floor(t/60) + ':' + String(Math.floor(t%60)).padStart(2,'0');
+}
+function update(t = audio.currentTime) {
+  $('time').textContent = time(t)+' / '+time(length);
+  $('progress').max = length;
+  $('progress').value = t;
+}
+for (const el of inputs) el.oninput = () => {
+  el.nextElementSibling.textContent = el.value+'%';
+  play.disabled = inputs.every(i => i.valueAsNumber === 0);
+};
+for (const b of mix.querySelectorAll('button')) b.onclick = () => {
+  length = Number(b.dataset.sec);
+  for (const other of mix.querySelectorAll('button')) other.setAttribute('aria-pressed',String(b===other));
+  update(0);
+};
+function reset(message, t=0) {
+  run++;
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  if (url) URL.revokeObjectURL(url);
+  url = '';
+  mix.disabled = false;
+  play.disabled = false;
+  play.textContent = 'Начать';
+  stop.disabled = true;
+  update(t);
+  say(message);
+}
+stop.onclick = () => reset('Сеанс сброшен. Можно изменить смесь и время.');
+audio.ontimeupdate = () => { if (url) update(); };
+audio.onplaying = () => {
+  play.textContent = 'Пауза';
+  say('Звук играет. Заблокируй экран и послушай, как меняется громкость после '+time(length/2)+'.');
+};
+audio.onpause = () => {
+  if (url && audio.paused && !audio.ended) {
+    play.textContent = 'Продолжить';
+    say('Воспроизведение приостановлено на '+time(audio.currentTime)+'.');
+  }
+};
+audio.onended = () => reset('Запись завершена. Проверь, был ли звук непрерывным до плавного затухания.', length);
+audio.onerror = () => { if (url && audio.error) reset('Ошибка аудио. Попробуй сеанс на 30 секунд.'); };
+play.onclick = async () => {
+  if (!audio.paused) return audio.pause();
+  const id = ++run;
+  try {
+    if (!url) {
+      const wav = render(length,inputs.map(i=>i.valueAsNumber/100));
+      url = URL.createObjectURL(new Blob([wav], {type:'audio/wav'}));
+      audio.src = url;
+      mix.disabled = true;
+      stop.disabled = false;
+    }
+    await audio.play();
+  } catch (error) {
+    if (run === id) reset('Не удалось начать воспроизведение. '+error.name);
+  }
+};
+const cache = $('#cache');
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready)
+    .then(()=>cache.textContent = 'Офлайн-копия готова')
+    .catch(()=>cache.textContent = 'Без офлайн-копии');
+} else cache.textContent = 'Без офлайн-копии';
+</script>
+</html>
