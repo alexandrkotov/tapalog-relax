@@ -37,3 +37,28 @@ test('Reject unsupported lengths and unsafe levels before allocation', () => {
   for (const time of [-1, 3600, NaN]) assert.throws(()=>render(time,[1,1,1]), RangeError);
   for (const x of [-1,2,NaN]) assert.throws(()=>render(30,[1,1,x]), RangeError);
 });
+
+test('Forest has less sustained hiss than rain, with gusts and quiet gaps', () => {
+  function stats(levels) {
+    let seed = 1639;
+    const pcm = new Int16Array(render(30, levels, () =>
+      (seed = seed*16807%2147483647)/2147483647),44);
+    // Exclude both fades. First differences emphasize high frequencies.
+    let energy = 0, difference = 0;
+    const windows = [];
+    for (let start = rate*2; start < rate*15; start += rate/10) {
+      let sum = 0;
+      for (let i = start; i < start+rate/10; i++) {
+        sum += pcm[i]**2;
+        difference += (pcm[i]-pcm[i-1])**2;
+      }
+      windows.push(sum);
+      energy += sum;
+    }
+    windows.sort((a,b) => a-b);
+    return {brightness:difference/energy, contrast:windows[117]/windows[13]};
+  }
+  const trees = stats([0,0,1]);
+  assert.ok(trees.brightness < stats([1,0,0]).brightness/5);
+  assert.ok(trees.contrast > 3);
+});
