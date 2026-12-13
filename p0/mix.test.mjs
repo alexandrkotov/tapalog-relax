@@ -1,13 +1,17 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {durations, rate, envelope, render} from './mix.mjs';
+import {readFileSync} from 'node:fs';
+import {durations, rate, envelope, render, readForest} from './mix.mjs';
+const file = readFileSync(new URL('./greenfield.wav',import.meta.url));
+const loop = readForest(Uint8Array.from(file).buffer);
 
 for (const seconds of durations) test('Timing and PCM layout for '+seconds+'s', () => {
-  const data = render(seconds, [0.65,0.4,0.25]);
+  const data = render(seconds, [0.65,0.4,0.25], Math.random, loop);
   const view = new DataView(data);
   assert.equal(view.getUint32(24,true),rate);
-  assert.equal(view.getUint32(40,true),rate*seconds*2);
-  assert.equal(data.byteLength, 44+rate*seconds*2);
+  assert.equal(view.getUint16(22,true),2);
+  assert.equal(view.getUint32(40,true),rate*seconds*4);
+  assert.equal(data.byteLength, 44+rate*seconds*4);
   assert.equal(view.getInt16(44,true),0);
   assert.equal(view.getInt16(data.byteLength-2,true),0);
   assert.equal(envelope(0, seconds),0);
@@ -22,13 +26,13 @@ for (const seconds of durations) test('Timing and PCM layout for '+seconds+'s', 
 test('Layers are independently audible, additive and stay quiet at the end', () => {
   function mix(levels) {
     let seed = 1;
-    return new Int16Array(render(30, levels, () => (seed = seed*16807%2147483647)/2147483647),44);
+    return new Int16Array(render(30, levels, () => (seed = seed*16807%2147483647)/2147483647, loop),44);
   }
   const parts = [[.3,0,0],[0,.3,0],[0,0,.3]].map(mix);
   const combined = mix([.3,.3,.3]);
   for (const part of parts) assert.ok(part.some(n=>Math.abs(n)>100));
   for (let i=0; i<combined.length; i++) {
-    assert.ok(Math.abs(combined[i]-parts[0][i]-parts[1][i]-parts[2][i])<=2);
+    assert.ok(Math.abs(combined[i]-parts[0][i>>1]-parts[1][i>>1]-parts[2][i])<=2);
     if (i >= combined.length-2205) assert.ok(Math.abs(combined[i]) < 6);
   }
   assert.ok(mix([0,0,0]).every(n=>n===0));
@@ -38,27 +42,26 @@ test('Reject unsupported lengths and unsafe levels before allocation', () => {
   for (const x of [-1,2,NaN]) assert.throws(()=>render(30,[1,1,x]), RangeError);
 });
 
-test('Forest has less sustained hiss than rain, with gusts and quiet gaps', () => {
-  function stats(levels) {
-    let seed = 1639;
-    const pcm = new Int16Array(render(30, levels, () =>
-      (seed = seed*16807%2147483647)/2147483647),44);
-    // Exclude both fades. First differences emphasize high frequencies.
-    let energy = 0, difference = 0;
-    const windows = [];
-    for (let start = rate*2; start < rate*15; start += rate/10) {
-      let sum = 0;
-      for (let i = start; i < start+rate/10; i++) {
-        sum += pcm[i]**2;
-        difference += (pcm[i]-pcm[i-1])**2;
-      }
-      windows.push(sum);
-      energy += sum;
-    }
-    windows.sort((a,b) => a-b);
-    return {brightness:difference/energy, contrast:windows[117]/windows[13]};
+test('Both forest channels repeat without padding, clipping or a silent seam', () => {
+  const pcm = new Int16Array(render(120,[0,0,1],Math.random,loop),44);
+  assert.ok(loop.some((sample,i)=>i%2===0 && sample !== loop[i+1]));
+  for (let i=loop.length-2*rate; i<loop.length+2*rate; i++) {
+    assert.equal(pcm[i],Math.round(.72*32767*loop[i%loop.length]/32768) || 0);
   }
-  const trees = stats([0,0,1]);
-  assert.ok(trees.brightness < stats([1,0,0]).brightness/5);
-  assert.ok(trees.contrast > 3);
+  for (let ch=0;ch<2;ch++) {
+    assert.ok(Math.abs(loop[loop.length-2+ch]-loop[ch]) < 1000);
+    for (let start=0;start<loop.length;start+=rate/5) {
+      let sum=0;
+      for(let i=start+ch;i<start+rate/5;i+=2) sum+=loop[i]**2;
+      assert.ok(sum/(rate/10)>100**2);
+    }
+  }
+  assert.ok(!pcm.some(n=>Math.abs(n)>=32767));
 });
+
+test('Missing or damaged audio only blocks mixes that need it', () => {
+  assert.throws(()=>readForest(new ArrayBuffer(0)),/Invalid/);
+  assert.throws(()=>render(30,[0,0,1]),/not loaded/);
+  assert.equal(render(30,[1,0,0]).byteLength,44+rate*60);
+});
+

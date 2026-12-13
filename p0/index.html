@@ -38,27 +38,44 @@ progress{display:block;width:100%;height:6px;accent-color:#8cdbd3}footer{margin-
 <use href="#pine" x="23" y="47"/><use href="#pine" x="48" y="61"/><use href="#pine" x="73" y="53"/><use href="#pine" x="92" y="70"/><use href="#pine" x="369" y="52"/><use href="#pine" x="389" y="39"/></g>
 <path fill="#fff1c1" d="M80 18h2v2h-2zM137 31h2v2h-2zM190 12h2v2h-2zM329 29h2v2h-2zM219 46h2v2h-2z"/>
 </svg>
-<h1>Звук под блокировкой</h1>
+<h1>Лес · Greenfield Park</h1>
 <p>Выбери смесь и нажми «Начать». Когда услышишь звук, заблокируй iPhone боковой кнопкой. Во второй половине сеанса громкость плавно снизится до нуля.</p>
-<fieldset id="mix" aria-label="Синтезированные дорожки и время">
-<label>Дождь<input type="range" value="65"><output>65%</output></label>
-<label>Прибой<input type="range" value="40"><output>40%</output></label>
-<label>Лес<input type="range" value="25"><output>25%</output></label>
+<fieldset id="mix" aria-label="Дорожки и время">
+<label>Дождь<input type="range" value="0"><output>0%</output></label>
+<label>Прибой<input type="range" value="0"><output>0%</output></label>
+<label>Лес<input type="range" value="100"><output>100%</output></label>
 <nav aria-label="Длительность"><button data-sec="30" aria-pressed="false">30 сек</button><button data-sec="120" aria-pressed="true">2 мин</button><button data-sec="300" aria-pressed="false">5 мин</button></nav>
 </fieldset>
 <progress max="120" value="0" aria-label="Ход сеанса"></progress>
 <footer><time>0:00 / 2:00</time><span id="cache">Проверка офлайн-режима</span></footer>
-<nav><button id="play">Начать</button><button id="stop" disabled>Сброс</button></nav>
-<p id="msg" role="status">Тестовые звуки синтезированы. Громкость регулируется кнопками телефона. Начни с тихого уровня.</p>
+<nav><button id="play" disabled>Загрузка…</button><button id="stop" disabled>Сброс</button></nav>
+<p id="msg" role="status">Загружаю запись леса…</p>
 <audio preload="auto"></audio>
 </main>
 <script type="module">
-import {render} from './mix.mjs';
+import {render, readForest} from './mix.mjs';
 const $ = s => document.querySelector(s);
 const audio = $('audio'), play = $('#play'), stop = $('#stop'), mix = $('#mix');
 const inputs = [...document.querySelectorAll('input')];
 const say = text => $('#msg').textContent = text;
-let length = 120, url = '', run = 0;
+let length = 120, url = '', run = 0, recording = null;
+function validateMix() {
+  play.disabled = inputs.every(i => i.valueAsNumber === 0) ||
+    (!recording && inputs[2].valueAsNumber > 0);
+}
+async function loadForest() {
+  const response = await fetch('./greenfield.wav');
+  if (!response.ok) throw new Error('Missing audio');
+  return readForest(await response.arrayBuffer());
+}
+loadForest().then(samples => {
+  recording = samples;
+  if (!url) say('Лес — стереозапись с опушки. Дождь и прибой синтезированы. Начни с тихой громкости.');
+}).catch(() => {
+  if (!url) say('Лес не загрузился. Обнови страницу или убери «Лес» до 0% и выбери другую дорожку.');
+}).finally(() => {
+  if (!url) { play.textContent = 'Начать'; validateMix(); }
+});
 function time(t) {
   return Math.floor(t/60) + ':' + String(Math.floor(t%60)).padStart(2,'0');
 }
@@ -69,7 +86,7 @@ function update(t = audio.currentTime) {
 }
 for (const el of inputs) el.oninput = () => {
   el.nextElementSibling.textContent = el.value+'%';
-  play.disabled = inputs.every(i => i.valueAsNumber === 0);
+  validateMix();
 };
 for (const b of mix.querySelectorAll('button')) b.onclick = () => {
   length = Number(b.dataset.sec);
@@ -109,7 +126,7 @@ play.onclick = async () => {
   const id = ++run;
   try {
     if (!url) {
-      const wav = render(length,inputs.map(i=>i.valueAsNumber/100));
+      const wav = render(length,inputs.map(i=>i.valueAsNumber/100),Math.random,recording);
       url = URL.createObjectURL(new Blob([wav], {type:'audio/wav'}));
       audio.src = url;
       mix.disabled = true;

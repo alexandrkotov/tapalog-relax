@@ -1,5 +1,5 @@
-const cacheName = 'tapalog-relax-p0-v2';
-const assets = ['./index.html', './mix.mjs', './app.webmanifest', './moon.svg'];
+const cacheName = 'tapalog-relax-p0-v3';
+const assets = ['./index.html', './mix.mjs', './app.webmanifest', './moon.svg', './greenfield.wav'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(assets)));
 });

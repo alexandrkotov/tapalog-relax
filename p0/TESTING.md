@@ -1,8 +1,12 @@
 # Locked-screen audio probe
 
-This is a timing experiment, not the final sound library. Three synthetic layers are mixed before playback into one local mono PCM WAV at 22,050 Hz. The phone's media player advances the audio. No JavaScript timer controls the fade or the stop. The display reads the media position.
+The default two-minute test starts with only the Greenfield Park recording. The mixer combines stereo forest with optional synthetic rain and ocean before playback. A 22,050 Hz PCM WAV contains all timing. Without forest the output stays mono. The display follows the media position.
 
-Choose the mix before pressing Play. Adjust the device volume while listening. The two-second fade-in and the final fade over half of the session are baked into the samples. The 5-minute limit keeps each PCM buffer below 14 MB. Rendering a full night this way would require excessive memory. Live mixing, real recordings and long sessions are separate work.
+Choose the mix before pressing Play. Adjust volume on the device. The rendered samples include a two-second fade-in and a fade over the final half of the session. A five-minute stereo session uses 26.46 MB for the output buffer alone. This experiment does not support all-night sessions or live edits.
+
+## Source
+
+Greenfield Park 08:23 Forest with birds.mp3 by Pjkasinski3, [Freesound #171699](https://freesound.org/people/Pjkasinski3/sounds/171699/), [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The public stereo preview from 00:16 to 01:01 was equalized to reduce rumble and sharp highs, then resampled. A three-second equal-power overlap blends the end into the beginning. Listen for gaps or volume jumps around 42 and 84 seconds.
 
 ## Run
 
