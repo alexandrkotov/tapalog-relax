@@ -65,3 +65,24 @@ test('Missing or damaged audio only blocks mixes that need it', () => {
   assert.equal(render(30,[1,0,0]).byteLength,44+rate*60);
 });
 
+test('20% rain stays behind 80% forest without reducing the recording', () => {
+  function pcm(rain, forest) {
+    let seed = 7;
+    const random = () => (seed = seed*16807%2147483647)/2147483647;
+    return new Int16Array(render(30,[rain,0,forest],random,loop),44);
+  }
+  const trees = pcm(0,.8), rain = pcm(.2,0), mix = pcm(.2,.8);
+  let rainEnergy = 0, treeEnergy = 0;
+  for (let i=2*rate*2; i<15*rate*2; i++) {
+    const difference = mix[i]-trees[i];
+    assert.ok(Math.abs(difference-rain[i>>1]) <= 1);
+    rainEnergy += difference**2;
+    treeEnergy += trees[i]**2;
+  }
+  const relativeDb = 10*Math.log10(rainEnergy/treeEnergy);
+  assert.ok(relativeDb > -21 && relativeDb < -14, String(relativeDb));
+  const full = pcm(1,0);
+  assert.ok(!full.some(n => Math.abs(n) >= 32767));
+  assert.ok(full.some(n => Math.abs(n) > 5000));
+});
+

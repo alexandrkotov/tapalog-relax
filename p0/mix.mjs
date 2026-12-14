@@ -48,29 +48,35 @@ export function render(length, levels, random = Math.random, recording = null) {
   view.setUint16(34, 16, true);
   label(36, 'data');
   view.setUint32(40, count * channels * 2, true);
-  let mist = 0, swell = 0, drop = 0;
-  let surf = 0, phase = 0, freq = 0, next = 0;
+  // Leave room for drizzle at the bottom of the slider. Use the same
+  // effective gain for headroom so quiet rain doesn't duck the forest.
+  const rainGain = rain * rain;
+  const bedGain = 0.56 + 0.4 * rain;
+  const tapGain = 1 - 0.65 * rain;
+  const chance = (12 + 24 * rain) / rate;
+  let mist = 0, swell = 0, surf = 0;
+  let drop = 0, attack = 0, decay = 0;
   let cursor = 0;
-  const gain = 0.72 / Math.max(1, rain + ocean + forest);
+  const gain = 0.72 / Math.max(1, rainGain + ocean + forest);
   for (let i = 0; i < count; i++) {
     const t = i / rate;
     if (i % 128 === 0) {
       surf = 0.58 + 0.32 * Math.sin(0.81*t + 0.5*Math.sin(0.29*t));
     }
-    if (i >= next) {
-      next = i + Math.floor(rate * (0.16 + random()*1.6));
-      freq = (650 + 750 * random()) * 2*Math.PI/rate;
-      drop = 0.025 + 0.05*random();
-      phase = 0;
-    }
-    phase += freq;
-    drop *= 0.996;
     const hiss = random()*2 - 1;
     mist += 0.34 * (hiss - mist);
     swell += 0.047 * (random()*2 - 1 - swell);
-    random(); // Preserve the rain and ocean sequence from the original mixer.
-    const center = rain*(mist*0.36 + hiss*0.05 + drop*Math.sin(phase))
-      + ocean*surf*swell*1.8;
+    // Short, softly attacked bursts on leaves instead of a steady wash.
+    const hit = random();
+    if (hit < chance) {
+      const weight = hit / chance;
+      drop = Math.max(drop, 0.15 + 0.65 * weight * weight);
+      decay = 0.992 + 0.005 * weight;
+    }
+    attack += 0.045 * (drop - attack);
+    drop *= decay;
+    const rainfall = bedGain * (mist*0.36 + hiss*0.05) + tapGain * attack * (hiss - mist);
+    const center = rainGain * rainfall + ocean*surf*swell*1.8;
     const master = gain * envelope(t, length);
     for (let ch = 0; ch < channels; ch++) {
       const trees = forest ? forest * recording[cursor++]/32768 : 0;
