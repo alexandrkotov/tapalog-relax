@@ -86,3 +86,27 @@ test('20% rain stays behind 80% forest without reducing the recording', () => {
   assert.ok(full.some(n => Math.abs(n) > 5000));
 });
 
+test('Waves rise in 4.1-5.5 s and recede in 7.9-10.5 s without a fixed beat', () => {
+  // Keep the water noise at a constant level to measure just its envelope.
+  let draw = 0, seed = 11;
+  const random = () => ++draw % 3 === 2 ? .75 : (seed = seed*16807%2147483647)/2147483647;
+  const samples = new Int16Array(render(120,[0,1,0],random),44);
+  const peaks = [], troughs = [];
+  const step = rate/10;
+  for (let i=2*rate+step; i<60*rate-step; i+=step) {
+    const y = samples[i];
+    if (y > samples[i-step] && y >= samples[i+step]) peaks.push(i/rate);
+    if (y < samples[i-step] && y <= samples[i+step]) troughs.push(i/rate);
+  }
+  assert.ok(peaks.length >= 4 && peaks.length <= 5);
+  const intervals = [];
+  for (let i=1; i<peaks.length; i++) {
+    const retreat = troughs[i-1] - peaks[i-1];
+    const rise = peaks[i] - troughs[i-1];
+    assert.ok(retreat >= 7.79 && retreat <= 10.61);
+    assert.ok(rise >= 3.99 && rise <= 5.61);
+    intervals.push(retreat + rise);
+  }
+  assert.ok(Math.max(...intervals) - Math.min(...intervals) > .2);
+});
+

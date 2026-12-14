@@ -2,9 +2,12 @@
 export const rate = 22050;
 export const durations = [30, 120, 300];
 
-export function envelope(t, length) {
-  const x = Math.max(0, Math.min(1, t / 2, (length - t) / (length / 2)));
+function smoothstep(x) {
   return x * x * (3 - 2 * x);
+}
+
+export function envelope(t, length) {
+  return smoothstep(Math.max(0, Math.min(1, t / 2, (length - t) / (length / 2))));
 }
 
 // This asset is authored as a canonical 44-byte PCM header + stereo frames.
@@ -54,20 +57,29 @@ export function render(length, levels, random = Math.random, recording = null) {
   const bedGain = 0.56 + 0.4 * rain;
   const tapGain = 1 - 0.65 * rain;
   const chance = (12 + 24 * rain) / rate;
-  let mist = 0, swell = 0, surf = 0;
+  let mist = 0, swell = 0;
+  let rising = false, start = 0, end = 0, from = 0.28, to = 0.28;
   let drop = 0, attack = 0, decay = 0;
   let cursor = 0;
   const gain = 0.72 / Math.max(1, rainGain + ocean + forest);
   for (let i = 0; i < count; i++) {
     const t = i / rate;
-    if (i % 128 === 0) {
-      surf = 0.58 + 0.32 * Math.sin(0.81*t + 0.5*Math.sin(0.29*t));
-    }
     const hiss = random()*2 - 1;
     mist += 0.34 * (hiss - mist);
     swell += 0.047 * (random()*2 - 1 - swell);
-    // Short, softly attacked bursts on leaves instead of a steady wash.
     const hit = random();
+    // Each crest is 12-16s from the next. Reuse the random samples so
+    // toggling surf never changes the sequence of raindrops.
+    if (i === end) {
+      rising = !rising;
+      start = i;
+      const seconds = rising ? 4.1 + 1.4*hit : 7.9 + 2.6*hit;
+      end = i + Math.round(rate * seconds);
+      from = to;
+      to = rising ? 0.89 + 0.05*hiss : 0.28 + 0.03*hiss;
+    }
+    const surf = from + (to - from) * smoothstep((i - start) / (end - start));
+    // Short, softly attacked bursts on leaves instead of a steady wash.
     if (hit < chance) {
       const weight = hit / chance;
       drop = Math.max(drop, 0.15 + 0.65 * weight * weight);
