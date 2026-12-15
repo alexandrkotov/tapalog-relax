@@ -1,0 +1,23 @@
+import { readFileSync } from 'node:fs';
+import { readForest, RATE } from '../src/audio/nature.ts';
+
+export const ROOT = new URL('../', import.meta.url);
+
+export function forest(): Int16Array {
+  const file = readFileSync(new URL('p0/greenfield.wav', ROOT));
+  return readForest(Uint8Array.from(file).buffer);
+}
+
+export interface P0Module {
+  rate: number;
+  render(length: number, levels: number[], random?: () => number, recording?: Int16Array | null): ArrayBuffer;
+  envelope(t: number, length: number): number;
+}
+
+/** The untouched P0 renderer, loaded at runtime (plain JS module). */
+export async function p0(): Promise<P0Module> {
+  const url = new URL('p0/mix.mjs', ROOT).href;
+  return (await import(/* @vite-ignore */ url)) as P0Module;
+}
+
+export const sec = (s: number) => Math.round(s * RATE);

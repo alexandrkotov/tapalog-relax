@@ -1,0 +1,188 @@
+// Main-thread AudioEngine adapter (03-Architecture §02). The only module that
+// touches AudioContext. Two output routes are kept side by side for the
+// iPhone comparison:
+//   'direct' — worklet → AudioContext.destination (main variant);
+//   'stream' — worklet → MediaStream → <audio> element (iOS treats it as media
+//              playback; candidate fallback if 'direct' stops under lock).
+// The third, reference fallback is the untouched P0 page (prepared WAV file +
+// system player) shipped at ./p0/.
+
+import type { Plan } from './envelope.ts';
+import { readForest, RATE } from './nature.ts';
+import type { FromWorklet, MixLevels, ToWorklet } from './protocol.ts';
+import workletUrl from './worklet.ts?worker&url';
+import forestUrl from '../../p0/greenfield.wav?url';
+
+export type OutputMode = 'direct' | 'stream';
+
+export interface EngineInfo {
+  sampleRate: number;
+  requestedRate: number;
+  resampling: boolean;
+  outputMode: OutputMode;
+  contextState: string;
+  audioSession: string;
+  baseLatency?: number;
+}
+
+type Listener = (message: FromWorklet | { type: 'context'; state: string } | { type: 'media'; event: string }) => void;
+
+interface AudioSessionLike { type: string }
+
+export function audioSessionType(): string {
+  const s = (navigator as Navigator & { audioSession?: AudioSessionLike }).audioSession;
+  return s ? s.type : 'unsupported';
+}
+
+export class AudioEngine {
+  private ctx: AudioContext | null = null;
+  private node: AudioWorkletNode | null = null;
+  private element: HTMLAudioElement | null = null;
+  private loading: Promise<void> | null = null;
+  private listeners = new Set<Listener>();
+  private requestedRate = RATE;
+  private _mode: OutputMode;
+  forestLoaded = false;
+
+  constructor(mode: OutputMode) {
+    this._mode = mode;
+  }
+
+  get mode(): OutputMode {
+    return this._mode;
+  }
+
+  /** Route change applies to the next prepared graph only (never mid-session). */
+  setMode(mode: OutputMode): void {
+    if (this.node) throw new Error('Output mode is fixed while the engine is running');
+    this._mode = mode;
+  }
+
+  on(listener: Listener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private emit(m: Parameters<Listener>[0]): void {
+    for (const l of this.listeners) l(m);
+  }
+
+  /**
+   * Must run synchronously inside the user's tap (iOS audio unlock).
+   * Creates or resumes the context and, in stream mode, starts the element.
+   */
+  unlock(): void {
+    const session = (navigator as Navigator & { audioSession?: AudioSessionLike }).audioSession;
+    if (session) {
+      try { session.type = 'playback'; } catch { /* reported via info() */ }
+    }
+    if (!this.ctx) {
+      try {
+        this.ctx = new AudioContext({ sampleRate: RATE, latencyHint: 'playback' });
+      } catch {
+        // Some engines refuse custom rates; the worklet then interpolates.
+        this.requestedRate = 0;
+        this.ctx = new AudioContext({ latencyHint: 'playback' });
+      }
+      this.ctx.onstatechange = () => this.emit({ type: 'context', state: this.ctx?.state ?? 'closed' });
+    }
+    if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => {});
+    if (this._mode === 'stream') {
+      if (!this.element) {
+        const el = document.createElement('audio');
+        el.setAttribute('playsinline', '');
+        el.preload = 'none';
+        for (const ev of ['pause', 'play', 'playing', 'ended', 'stalled', 'suspend', 'waiting', 'error']) {
+          el.addEventListener(ev, () => this.emit({ type: 'media', event: ev }));
+        }
+        this.element = el;
+      }
+      void this.element.play().catch(() => {});
+    }
+  }
+
+  /** Load worklet and forest once. Safe to await repeatedly. */
+  prepare(): Promise<void> {
+    if (!this.loading) {
+      this.loading = this.load().catch(error => {
+        this.loading = null;
+        throw error;
+      });
+    }
+    return this.loading;
+  }
+
+  private async load(): Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx) throw new Error('AudioContext not unlocked');
+    const [, pcm] = await Promise.all([
+      ctx.audioWorklet.addModule(workletUrl),
+      fetch(forestUrl).then(async r => {
+        if (!r.ok) throw new Error('Forest recording missing (' + r.status + ')');
+        return readForest(await r.arrayBuffer());
+      }).catch(error => {
+        // Rain and surf still work without the recording (P0 behaviour).
+        this.emit({ type: 'error', message: 'forest: ' + String(error) });
+        return null;
+      }),
+    ]);
+    const node = new AudioWorkletNode(ctx, 'tapalog-relax', {
+      numberOfInputs: 0,
+      numberOfOutputs: 1,
+      outputChannelCount: [2],
+    });
+    node.port.onmessage = (event: MessageEvent<FromWorklet>) => this.emit(event.data);
+    if (pcm) {
+      const copy = pcm.slice();
+      this.post({ type: 'forest', pcm: copy }, node, [copy.buffer]);
+      this.forestLoaded = true;
+    }
+    if (this._mode === 'stream') {
+      const dest = ctx.createMediaStreamDestination();
+      node.connect(dest);
+      const el = this.element!;
+      el.srcObject = dest.stream;
+      await el.play();
+    } else {
+      node.connect(ctx.destination);
+    }
+    this.node = node;
+  }
+
+  private post(message: ToWorklet, node = this.node, transfer: Transferable[] = []): void {
+    node?.port.postMessage(message, transfer);
+  }
+
+  start(runId: number, plan: Plan, mix: MixLevels, master: number, speed = 1): void {
+    this.post({ type: 'start', runId, plan, mix, master, speed });
+  }
+  setMix(mix: MixLevels): void { this.post({ type: 'mix', mix }); }
+  setMaster(master: number): void { this.post({ type: 'master', master }); }
+  pause(): void { this.post({ type: 'pause' }); }
+  resume(): void { this.post({ type: 'resume' }); }
+  extend(): void { this.post({ type: 'extend' }); }
+  stop(): void { this.post({ type: 'stop' }); }
+
+  /** Let the device sleep once the worklet has gone silent. */
+  async idle(): Promise<void> {
+    if (this.element && !this.element.paused) this.element.pause();
+    if (this.ctx && this.ctx.state === 'running') await this.ctx.suspend().catch(() => {});
+  }
+
+  get contextState(): string {
+    return this.ctx?.state ?? 'none';
+  }
+
+  info(): EngineInfo {
+    const rate = this.ctx?.sampleRate ?? 0;
+    return {
+      sampleRate: rate,
+      requestedRate: this.requestedRate,
+      resampling: rate !== 0 && rate !== RATE,
+      outputMode: this._mode,
+      contextState: this.contextState,
+      audioSession: audioSessionType(),
+      baseLatency: this.ctx?.baseLatency,
+    };
+  }
+}

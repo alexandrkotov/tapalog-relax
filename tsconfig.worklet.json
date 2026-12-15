@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022"],
+    "types": ["audioworklet"]
+  },
+  "include": ["src/audio/worklet.ts", "src/audio/core.ts", "src/audio/nature.ts", "src/audio/envelope.ts", "src/audio/protocol.ts"],
+  "exclude": []
+}

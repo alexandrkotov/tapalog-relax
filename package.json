@@ -1,0 +1,29 @@
+{
+  "name": "tapalog-relax",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Tapalog Relax — offline nature sound mixer for falling asleep (PWA)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:p0": "node --test p0/mix.test.mjs",
+    "check": "npm run typecheck && npm test && npm run test:p0 && vite build",
+    "certs": "node scripts/certs.mjs",
+    "iphone": "node scripts/iphone.mjs",
+    "smoke": "vite build && node scripts/smoke.mjs chromium"
+  },
+  "devDependencies": {
+    "@types/audioworklet": "^0.0.103",
+    "@types/node": "^26.6.12",
+    "@types/qrcode": "^1.5.6",
+    "playwright-core": "^1.64.0",
+    "qrcode": "^1.5.4",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3",
+    "vitest": "^5.1.2"
+  }
+}

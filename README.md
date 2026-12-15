@@ -1,20 +1,42 @@
 # Tapalog Relax
 
-An iPhone-first, offline nature sound mixer for falling asleep. Choose a scene, press Play, lock the phone and let the sound fade gently to silence.
+An iPhone-first, offline nature sound mixer for falling asleep. Choose a scene, press Play, lock the phone and let the sound fade gently to silence. Free, with no account, ads, paywalls or subscriptions.
 
-## First milestone · audio under lock
+The specification is in [docs/spec-v0.2](docs/spec-v0.2/) (Russian): requirements R01–R50, architecture, plan and checks T01–T21. The current stage, verified results and next step are in [docs/STATUS.md](docs/STATUS.md).
 
-The release gate is a test on a physical iPhone with the screen locked using the side button. All layers and their subtle variations must remain audible, preserve their balance during the fade and stop at the selected time. Suspend visuals while hidden. Test Safari and the installed Home Screen app separately. A desktop test cannot establish this.
+## Current stage · P1 audio on iPhone
 
-## Product decisions
+The P1 build is an installable web app (TypeScript + Vite). It plays the approved P0 sound live in an AudioWorklet: Greenfield Park forest, synthetic rain and surf. It has independent channel levels, master volume, pause, a sleep timer with smooth fades, +15 minutes and a local exportable journal. The release gate is a test on a physical iPhone with the screen locked. Automated tests cannot establish that. See [docs/P1-IPHONE.md](docs/P1-IPHONE.md).
 
-- Installable PWA. Support Android and desktop browsers as well. No account, ads, paywalls or subscriptions. Optional donations only.
-- Start with rain, ocean surf and forest. Combine natural recordings and quiet randomized layers. Avoid sudden peaks, clicks, obvious loops and gaps.
-- Let listeners adjust individual levels and master volume, save mixes, import recordings and keep downloaded packs and settings on the device.
-- Use a dark animated vector landscape. Keep Sounds, Play/Pause, Timer and Volume within thumb reach. Put advanced options inside the relevant controls. Support English and Russian.
-- First launch targets gentle rain at 40%, 60 minutes total, 10 seconds of fade-in and a smooth fade over the final 30 minutes. Restore preferences on later visits.
-- Support independent fade lengths, linear, exponential and smooth curves, and a gentle 15-minute extension.
+## Layout
 
-## Verification still required
+| Path | Contents |
+|---|---|
+| `src/audio/` | P0 sound port, sleep envelope, audio-thread engine, worklet, AudioContext adapter |
+| `src/session/` | Transport state machine and persisted settings |
+| `src/platform/` | Journal, offline/service worker, page and device events |
+| `src/ui/`, `src/main.ts` | P1 interface |
+| `tests/` | Vitest suites (P0 parity, T03, T06–T09, T17, T20) |
+| `scripts/` | iPhone HTTPS server and certificates, browser smoke test, icon generator |
+| `p0/` | Original P0 prototype, kept unchanged as the sound reference |
+| `docs/` | Assignment, status, traceability, iPhone test form, asset licences |
 
-Alongside the locked-screen test, check offline startup, interruptions, lock-screen controls, Bluetooth output and battery use over a full night. If background audio fails, record the device, OS, run mode and failure time before choosing a different playback architecture.
+## Commands
+
+```bash
+npm install
+```
+
+```bash
+npm run check
+```
+
+```bash
+npm run iphone
+```
+
+`npm run dev` starts a local dev server; add `?speed=60` to the URL to watch a session on an accelerated clock (UI checks only). `npm run smoke` runs the built app in headless Chromium.
+
+## Sources
+
+Forest: "Greenfield Park 08:23 Forest with birds" by Pjkasinski3, [Freesound #171699](https://freesound.org/people/Pjkasinski3/sounds/171699/), CC0 1.0. All assets and their status are listed in [docs/ASSETS.md](docs/ASSETS.md).
