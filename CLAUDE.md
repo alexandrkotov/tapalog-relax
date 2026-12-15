@@ -6,4 +6,4 @@
 - Before committing run `npm run check` (types, Vitest, P0 tests, build); for UI or engine changes also `npm run smoke`.
 - Never report accelerated or desktop results as iPhone results. Device checks use the form in `docs/P1-IPHONE.md`; statuses: пройдено / ошибка / не проверено / не поддерживается.
 - Saša does the GitHub pushes: commit locally only, never push. No publishing, real payments or production service changes without an explicit request from Saša. New audio or images need an entry in `docs/ASSETS.md`.
-- Docs and UI text are Russian; code and comments English.
+- Write docs and UI text in the language the existing docs and UI already use; code and comments in English.

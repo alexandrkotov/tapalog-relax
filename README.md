@@ -2,7 +2,7 @@
 
 An iPhone-first, offline nature sound mixer for falling asleep. Choose a scene, press Play, lock the phone and let the sound fade gently to silence. Free, with no account, ads, paywalls or subscriptions.
 
-The specification by Astra 6.3 is in [docs/spec-v0.2](docs/spec-v0.2/) (Russian): requirements R01–R50, architecture, plan and checks T01–T21. The current stage, verified results and next step are in [docs/STATUS.md](docs/STATUS.md).
+The specification by Astra 6.3 is in [docs/spec-v0.2](docs/spec-v0.2/): requirements R01–R50, architecture, plan and checks T01–T21. The current stage, verified results and next step are in [docs/STATUS.md](docs/STATUS.md).
 
 ## Current stage · P1 audio on iPhone
 
