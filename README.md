@@ -2,7 +2,7 @@
 
 An iPhone-first, offline nature sound mixer for falling asleep. Choose a scene, press Play, lock the phone and let the sound fade gently to silence. Free, with no account, ads, paywalls or subscriptions.
 
-The specification is in [docs/spec-v0.2](docs/spec-v0.2/) (Russian): requirements R01–R50, architecture, plan and checks T01–T21. The current stage, verified results and next step are in [docs/STATUS.md](docs/STATUS.md).
+The specification by Astra 6.3 is in [docs/spec-v0.2](docs/spec-v0.2/) (Russian): requirements R01–R50, architecture, plan and checks T01–T21. The current stage, verified results and next step are in [docs/STATUS.md](docs/STATUS.md).
 
 ## Current stage · P1 audio on iPhone
 
@@ -36,6 +36,12 @@ npm run iphone
 ```
 
 `npm run dev` starts a local dev server; add `?speed=60` to the URL to watch a session on an accelerated clock (UI checks only). `npm run smoke` runs the built app in headless Chromium.
+
+## Credits
+
+- Product decisions: Saša (Alexander Kotov).
+- Specification v0.2 (requirements, architecture, plan and checks), the interactive design mockup and the P0 audio prototype (`p0/`): Astra 6.3.
+- P1 implementation: Claude Code.
 
 ## Sources
 
