@@ -4,3 +4,9 @@ dist/
 test-results/
 *.log
 .vite/
+
+# Project documentation is kept out of git (decision 14.12.2026).
+# Only README.md is published. The working copy lives in the main checkout.
+docs/
+*.md
+!README.md
