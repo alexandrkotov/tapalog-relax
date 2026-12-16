@@ -4,8 +4,20 @@
 
 import { makePlan, type Plan } from '../audio/envelope.ts';
 import type { CoreStatus, FromWorklet, MixLevels } from '../audio/protocol.ts';
+import { SCENE_GLIDE_SECONDS } from '../audio/core.ts';
+import type { TimerConfig } from '../model/recipe.ts';
 import type { Journal, KeyValueStore } from '../platform/journal.ts';
-import { anyAudible, effectiveMix, type Settings } from './settings.ts';
+
+/** What the session plays: computed from the working recipe and settings. */
+export interface SessionInput {
+  mix: MixLevels;
+  /** 0…100 */
+  master: number;
+  timer: TimerConfig;
+  balance: boolean;
+}
+
+const audibleMix = (mix: MixLevels) => Object.values(mix).some(v => v > 0);
 
 export type SessionState = 'ready' | 'preparing' | 'playing' | 'paused' | 'interrupted' | 'ended' | 'error';
 export type PauseReason = 'user' | 'system' | 'media' | 'other-instance' | 'remote';
@@ -14,8 +26,9 @@ export type EndReason = 'timer' | 'user' | 'error';
 export interface EnginePort {
   unlock(): void;
   prepare(): Promise<void>;
-  start(runId: number, plan: Plan, mix: MixLevels, master: number, speed?: number): void;
-  setMix(mix: MixLevels): void;
+  start(runId: number, plan: Plan, mix: MixLevels, master: number, speed?: number, balance?: boolean): void;
+  setMix(mix: MixLevels, glide?: number): void;
+  setBalance(on: boolean): void;
   setMaster(master: number): void;
   pause(): void;
   resume(): void;
@@ -55,7 +68,7 @@ export class Session {
     private readonly engine: EnginePort,
     private readonly journal: Journal,
     private readonly store: KeyValueStore,
-    private readonly settings: () => Settings,
+    private readonly input: () => SessionInput,
     private readonly speed = 1,
     private readonly now: () => number = Date.now,
   ) {
@@ -94,8 +107,8 @@ export class Session {
   }
 
   async start(): Promise<void> {
-    const s = this.settings();
-    if (!anyAudible(s)) {
+    const s = this.input();
+    if (!audibleMix(s.mix)) {
       this.journal.add('start-refused', { reason: 'silent-mix' });
       return;
     }
@@ -104,7 +117,7 @@ export class Session {
     this.pauseReason = null;
     this.error = '';
     this.status = null;
-    this.plan = makePlan(s.minutes * 60, { attack: s.attack, fade: s.fade, type: s.fadeType });
+    this.plan = planFor(s.timer);
     this.set('preparing');
     this.cancelIdle();
     try {
@@ -122,9 +135,10 @@ export class Session {
       this.journal.add('late-load-ignored', { runId });
       return;
     }
-    const mix = effectiveMix(s);
-    this.engine.start(runId, this.plan, mix, s.master / 100, this.speed);
-    this.journal.add('start', { runId, minutes: s.minutes, plan: this.plan, mix, master: s.master, speed: this.speed });
+    // The mix may have changed while loading: read it again.
+    const now = this.input();
+    this.engine.start(runId, this.plan, now.mix, now.master / 100, this.speed, now.balance);
+    this.journal.add('start', { runId, minutes: s.timer.minutes, plan: this.plan, mix: compact(now.mix), master: now.master, balance: now.balance, speed: this.speed });
     this.writeMarker(0);
     this.set('playing');
   }
@@ -165,10 +179,17 @@ export class Session {
     this.journal.add('extend-request', { t: this.status?.t });
   }
 
-  mixChanged(): void {
-    const s = this.settings();
-    this.engine.setMix(effectiveMix(s));
+  /**
+   * Levels, master or balance changed. glide: true for a scene change (4 s,
+   * R05) or seconds (comparison, R37). Glides only while sound plays; in a
+   * pause the new mix is simply waiting for Continue.
+   */
+  mixChanged(glide: boolean | number = 0): void {
+    const s = this.input();
+    const seconds = glide === true ? SCENE_GLIDE_SECONDS : typeof glide === 'number' ? glide : 0;
+    this.engine.setMix(s.mix, this.state === 'playing' ? seconds : 0);
     this.engine.setMaster(s.master / 100);
+    this.engine.setBalance(s.balance);
   }
 
   /** Called by the platform layer when the page or system interferes. */
@@ -215,6 +236,14 @@ export class Session {
       case 'context':
         this.journal.add('context-state', { state: m.state, session: this.state });
         if (this.state === 'playing' && m.state !== 'running') this.interrupt('system');
+        // iOS announces a call as a lock-screen pause first and interrupts
+        // the context ~50 ms later (iPhone journal 16.12.2026): show it as a
+        // system interruption, not as the user's own pause.
+        else if (this.state === 'paused' && this.pauseReason === 'remote' && m.state === 'interrupted') {
+          this.pauseReason = 'system';
+          this.journal.add('interrupt', { reason: 'system', after: 'remote', t: this.status?.t });
+          this.set('interrupted');
+        }
         return;
       case 'media':
         this.journal.add('media-' + m.event, { session: this.state });
@@ -262,6 +291,15 @@ export class Session {
   private clearMarker(): void {
     this.store.removeItem(ACTIVE_RUN_KEY);
   }
+}
+
+export function planFor(t: TimerConfig): Plan {
+  return makePlan(t.minutes * 60, { attack: t.attack, fade: t.fade, type: t.fadeType });
+}
+
+/** Journal form of a mix: only the sources that sound. */
+export function compact(mix: MixLevels): Record<string, number> {
+  return Object.fromEntries(Object.entries(mix).filter(([, v]) => v > 0));
 }
 
 function round(x: number, digits = 1): number {

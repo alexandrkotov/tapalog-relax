@@ -1,0 +1,85 @@
+// A recipe is what a composition sounds like (03-Architecture §05): scene,
+// layers with levels and mute, and the sleep timer. Recipes are plain JSON,
+// validated on every load so a damaged record never reaches the engine.
+
+import { FADE_TYPES, type FadeType } from '../audio/envelope.ts';
+import { silentMix, type MixLevels } from '../audio/protocol.ts';
+import { isSourceId, type SourceId } from '../audio/sources.ts';
+
+export const SCENE_IDS = ['lake', 'ocean', 'stream', 'fireplace', 'cabin', 'meadow'] as const;
+export type SceneId = (typeof SCENE_IDS)[number];
+export const isSceneId = (x: unknown): x is SceneId => typeof x === 'string' && (SCENE_IDS as readonly string[]).includes(x);
+
+export interface Layer {
+  source: SourceId;
+  /** 0…100, kept while the layer is muted (R10). */
+  level: number;
+  on: boolean;
+}
+
+export interface TimerConfig {
+  minutes: number;
+  /** Fade-in seconds. */
+  attack: number;
+  /** Fade-out seconds, or automatic (half the session, at most 30 min). */
+  fade: number | 'auto';
+  fadeType: FadeType;
+}
+
+export interface Recipe {
+  scene: SceneId;
+  layers: Layer[];
+  timer: TimerConfig;
+}
+
+export const DURATIONS = [5, 15, 30, 60, 90] as const;
+export const ATTACKS = [5, 10, 15, 30] as const;
+
+export function defaultTimer(): TimerConfig {
+  return { minutes: 60, attack: 10, fade: 'auto', fadeType: 'soft' };
+}
+
+const level = (x: unknown, fallback: number) =>
+  typeof x === 'number' && Number.isFinite(x) ? Math.round(Math.max(0, Math.min(100, x))) : fallback;
+
+export function cleanTimer(x: unknown): TimerConfig {
+  const d = defaultTimer();
+  const t = (x ?? {}) as Partial<TimerConfig>;
+  if (typeof t.minutes === 'number' && t.minutes >= 1 && t.minutes <= 600) d.minutes = Math.round(t.minutes);
+  if (typeof t.attack === 'number' && t.attack >= 0 && t.attack <= 60) d.attack = t.attack;
+  if (t.fade === 'auto' || (typeof t.fade === 'number' && t.fade >= 0 && t.fade < d.minutes * 60)) d.fade = t.fade;
+  // 03-Architecture §07: an old recipe without a fade type gets the soft one.
+  if (FADE_TYPES.includes(t.fadeType as FadeType)) d.fadeType = t.fadeType as FadeType;
+  return d;
+}
+
+/** Validate a stored recipe. Unknown sources are dropped, duplicates merged. */
+export function cleanRecipe(x: unknown, fallbackScene: SceneId = 'lake'): Recipe {
+  const r = (x ?? {}) as Partial<Recipe>;
+  const layers: Layer[] = [];
+  for (const raw of Array.isArray(r.layers) ? r.layers : []) {
+    const l = raw as Partial<Layer>;
+    if (!isSourceId(l.source) || layers.some(k => k.source === l.source)) continue;
+    layers.push({ source: l.source, level: level(l.level, 50), on: typeof l.on === 'boolean' ? l.on : true });
+  }
+  return { scene: isSceneId(r.scene) ? r.scene : fallbackScene, layers, timer: cleanTimer(r.timer) };
+}
+
+export function cloneRecipe(r: Recipe): Recipe {
+  return { scene: r.scene, layers: r.layers.map(l => ({ ...l })), timer: { ...r.timer } };
+}
+
+export function sameRecipe(a: Recipe, b: Recipe): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Levels for the engine: muted or absent layers are zero. */
+export function mixOf(r: Recipe): MixLevels {
+  const mix = silentMix();
+  for (const l of r.layers) if (l.on) mix[l.source] = l.level / 100;
+  return mix;
+}
+
+export function audible(r: Recipe): boolean {
+  return r.layers.some(l => l.on && l.level > 0);
+}

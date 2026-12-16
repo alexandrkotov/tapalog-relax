@@ -27,7 +27,7 @@ export function readForest(buffer: ArrayBuffer): Int16Array {
 }
 
 /**
- * Rain, surf and forest at the internal rate. Levels are 0…1 knob positions,
+ * Rain, surf and forest at the internal rate, plus the P2 sources mixed in. Levels are 0…1 knob positions,
  * as in P0 (rain is squared inside, P0 headroom 0.72 / max(1, rain² + surf + forest)).
  */
 export class NatureMix {
@@ -63,8 +63,14 @@ export class NatureMix {
     return this.recording !== null;
   }
 
-  /** Render one frame. Draws exactly three random numbers, like P0. */
-  next(rain: number, ocean: number, forest: number): void {
+  /**
+   * Render one frame. Draws exactly three random numbers, like P0.
+   * P2: other sources arrive pre-rendered as extraL / extraR with their summed
+   * level extraWeight. P0's headroom 0.72 / max(1, Σ levels) is applied to the
+   * whole mix when balance is on (R34); with no extras the arithmetic is
+   * exactly P0's. Balance off keeps the fixed 0.72 and relies on the limiter.
+   */
+  next(rain: number, ocean: number, forest: number, extraL = 0, extraR = 0, extraWeight = 0, balance = true): void {
     const random = this.random;
     const rainGain = rain * rain;
     const bedGain = 0.56 + 0.4 * rain;
@@ -96,7 +102,7 @@ export class NatureMix {
     this.drop *= this.decay;
     const rainfall = bedGain * (this.mist * 0.36 + hiss * 0.05) + tapGain * this.attack * (hiss - this.mist);
     const center = rainGain * rainfall + ocean * surf * this.swell * 1.8; // P0 operand order: keeps bit-exact output
-    const gain = 0.72 / Math.max(1, rainGain + ocean + forest);
+    const gain = balance ? 0.72 / Math.max(1, rainGain + ocean + forest + extraWeight) : 0.72;
 
     let l = center, r = center;
     const rec = this.recording;
@@ -109,6 +115,10 @@ export class NatureMix {
       }
       this.cursor += 2;
       if (this.cursor === rec.length) this.cursor = 0;
+    }
+    if (extraWeight) {
+      l += extraL;
+      r += extraR;
     }
     this.left = gain * l;
     this.right = gain * r;

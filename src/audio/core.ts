@@ -9,7 +9,8 @@
 
 import { extendPlan, gainAt, makePlan, type Plan } from './envelope.ts';
 import { NatureMix, RATE } from './nature.ts';
-import type { CoreState, CoreStatus, MixLevels } from './protocol.ts';
+import { silentMix, type CoreState, type CoreStatus, type MixLevels } from './protocol.ts';
+import { createVoice, EXTRA_SOURCES, SOURCE_IDS, type Voice } from './sources.ts';
 
 /** −1 dBFS sample peak ceiling (03-Architecture §03). */
 export const PEAK_CEILING = Math.pow(10, -1 / 20);
@@ -25,15 +26,23 @@ export type CoreEvent =
 
 const clamp01 = (x: number) => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0);
 
+/** Scene change cross-fade (R05: 3–5 s). */
+export const SCENE_GLIDE_SECONDS = 4;
+
+interface Ramp { from: number; to: number; pos: number; len: number }
+
 export class EngineCore {
   readonly nature: NatureMix;
+  private readonly voices: Voice[];
+  private readonly ramps: (Ramp | null)[] = SOURCE_IDS.map(() => null);
+  private balance = true;
   private state: CoreState = 'idle';
   private runId = 0;
   private plan: Plan = makePlan(1);
   private frames = 0;
   private speed = 1;
-  private target: MixLevels = { rain: 0, ocean: 0, forest: 0 };
-  private level: MixLevels = { rain: 0, ocean: 0, forest: 0 };
+  private target: MixLevels = silentMix();
+  private level: MixLevels = silentMix();
   private masterTarget = 1;
   private master = 1;
   private gatePos = 0;
@@ -45,11 +54,19 @@ export class EngineCore {
   private nextTick = 60;
   private events: CoreEvent[] = [];
 
-  constructor(random: () => number = Math.random, recording: Int16Array | null = null) {
+  constructor(random: () => number = Math.random, recording: Int16Array | null = null, seed = 1 + Math.floor(Math.random() * 1e9)) {
+    // The P2 voices never draw from P0's generator: its sequence stays P0's.
     this.nature = new NatureMix(random, recording);
+    this.voices = EXTRA_SOURCES.map((id, k) => createVoice(id, seed + 7919 * (k + 1)));
   }
 
-  start(runId: number, plan: Plan, mix: MixLevels, master: number, speed = 1): void {
+  setBalance(on: boolean): void {
+    this.balance = on;
+  }
+
+  start(runId: number, plan: Plan, mix: MixLevels, master: number, speed = 1, balance = this.balance): void {
+    this.balance = balance;
+    this.ramps.fill(null);
     this.runId = runId;
     this.plan = plan;
     this.frames = 0;
@@ -67,9 +84,26 @@ export class EngineCore {
     this.state = plan.end > 0 ? 'playing' : 'ended';
   }
 
-  setMix(mix: MixLevels): void {
-    this.target = { rain: clamp01(mix.rain), ocean: clamp01(mix.ocean), forest: clamp01(mix.forest) };
-    if (!this.nature.hasForest) this.target.forest = 0;
+  /**
+   * New channel levels. Without glide they follow within ~60 ms (slider).
+   * With glide (scene change, R05) each channel moves over that many seconds:
+   * entering and leaving sources use equal-power sine/cosine curves, sources
+   * present in both mixes move linearly. A new glide starts from the level
+   * actually reached.
+   */
+  setMix(mix: MixLevels, glide = 0): void {
+    const next = silentMix();
+    for (const id of SOURCE_IDS) next[id] = clamp01(mix[id]);
+    if (!this.nature.hasForest) next.forest = 0;
+    SOURCE_IDS.forEach((id, k) => {
+      if (glide > 0 && this.state !== 'idle' && this.state !== 'ended') {
+        const from = this.level[id];
+        this.ramps[k] = from === next[id] ? null : { from, to: next[id], pos: 0, len: Math.max(1, Math.round(glide * RATE)) };
+      } else {
+        this.ramps[k] = null;
+      }
+    });
+    this.target = next;
   }
 
   setMaster(master: number): void {
@@ -187,13 +221,37 @@ export class EngineCore {
         }
       }
 
-      const lv = this.level, tg = this.target;
-      lv.rain += (tg.rain - lv.rain) * LEVEL_COEF;
-      lv.ocean += (tg.ocean - lv.ocean) * LEVEL_COEF;
-      lv.forest += (tg.forest - lv.forest) * LEVEL_COEF;
+      const lv = this.level, tg = this.target, ramps = this.ramps;
+      for (let c = 0; c < SOURCE_IDS.length; c++) {
+        const id = SOURCE_IDS[c], ramp = ramps[c];
+        if (ramp) {
+          const x = ++ramp.pos / ramp.len;
+          if (x >= 1) { lv[id] = ramp.to; ramps[c] = null; continue; }
+          lv[id] = ramp.from === 0 ? ramp.to * Math.sin(x * Math.PI / 2)
+            : ramp.to === 0 ? ramp.from * Math.cos(x * Math.PI / 2)
+            : ramp.from + (ramp.to - ramp.from) * x;
+        } else if (lv[id] !== tg[id]) {
+          const d = tg[id] - lv[id];
+          // Snap the last bit: no endless approach into denormal numbers.
+          lv[id] = Math.abs(d) < 1e-7 ? tg[id] : lv[id] + d * LEVEL_COEF;
+        }
+      }
       this.master += (this.masterTarget - this.master) * LEVEL_COEF;
 
-      nature.next(lv.rain, lv.ocean, lv.forest);
+      // P2 sources: a silent voice is not computed at all; it continues from
+      // its own state when it comes back.
+      let xl = 0, xr = 0, xw = 0;
+      const voices = this.voices;
+      for (let v = 0; v < voices.length; v++) {
+        const level = lv[EXTRA_SOURCES[v]];
+        if (level <= 1e-6) continue;
+        const voice = voices[v];
+        voice.next();
+        xl += voice.left * level;
+        xr += voice.right * level;
+        xw += level;
+      }
+      nature.next(lv.rain, lv.ocean, lv.forest, xl, xr, xw, this.balance);
       const gate = this.gatePos === 1 ? 1 : this.gatePos * this.gatePos * (3 - 2 * this.gatePos);
       const g = this.master * gainAt(this.plan, t) * gate;
       let l = nature.left * g, r = nature.right * g;

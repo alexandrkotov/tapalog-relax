@@ -29,8 +29,9 @@ class RelaxProcessor extends AudioWorkletProcessor {
     try {
       switch (m.type) {
         case 'forest': this.core.nature.setRecording(m.pcm); break;
-        case 'start': this.core.start(m.runId, m.plan, m.mix, m.master, m.speed); break;
-        case 'mix': this.core.setMix(m.mix); break;
+        case 'start': this.core.start(m.runId, m.plan, m.mix, m.master, m.speed, m.balance); break;
+        case 'mix': this.core.setMix(m.mix, m.glide); break;
+        case 'balance': this.core.setBalance(m.on); break;
         case 'master': this.core.setMaster(m.master); break;
         case 'pause': this.core.pause(); break;
         case 'resume': this.core.resume(); break;

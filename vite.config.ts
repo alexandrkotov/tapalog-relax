@@ -3,6 +3,9 @@ import { cpSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node
 import { join, relative, sep } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 
+/** Development stage shown in the build id. */
+const STAGE = 'P2';
+
 function buildId(): string {
   if (process.env.TR_BUILD) return process.env.TR_BUILD;
   const d = new Date();
@@ -13,7 +16,7 @@ function buildId(): string {
     rev = execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
     if (execSync('git status --porcelain', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()) rev += '+';
   } catch { /* not a git checkout */ }
-  return `P1-${stamp}-${rev}`;
+  return `${STAGE}-${stamp}-${rev}`;
 }
 
 const BUILD = buildId();
@@ -43,7 +46,8 @@ function offline(): Plugin {
         .filter(f => !f.startsWith('p0/') && f !== 'sw.js' && !f.endsWith('.map'));
       files.push('./');
       const cache = 'tr-app-' + BUILD;
-      writeFileSync(join(outDir, 'build.json'), JSON.stringify({ build: BUILD, cache, files: [...files, 'build.json'].sort() }, null, 1));
+      const bytes = files.filter(f => f !== './').reduce((sum, f) => sum + statSync(join(outDir, f)).size, 0);
+      writeFileSync(join(outDir, 'build.json'), JSON.stringify({ build: BUILD, cache, bytes, files: [...files, 'build.json'].sort() }, null, 1));
       const sw = readFileSync('src/sw.js', 'utf8')
         .replace('__CACHE__', JSON.stringify(cache))
         .replace('__FILES__', JSON.stringify([...files, 'build.json'].sort()));

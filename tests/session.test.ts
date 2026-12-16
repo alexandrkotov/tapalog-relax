@@ -4,8 +4,9 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { makePlan, type Plan } from '../src/audio/envelope.ts';
 import type { CoreStatus, MixLevels } from '../src/audio/protocol.ts';
 import { Journal, JOURNAL_LIMIT, MemoryStore } from '../src/platform/journal.ts';
-import { ACTIVE_RUN_KEY, Session, type EnginePort } from '../src/session/session.ts';
-import { defaults, loadSettings, saveSettings, SETTINGS_KEY, type Settings } from '../src/session/settings.ts';
+import { ACTIVE_RUN_KEY, Session, type EnginePort, type SessionInput } from '../src/session/session.ts';
+import { silentMix } from '../src/audio/protocol.ts';
+import { defaultTimer } from '../src/model/recipe.ts';
 
 class FakeEngine implements EnginePort {
   calls: string[] = [];
@@ -15,7 +16,9 @@ class FakeEngine implements EnginePort {
   unlock() { this.calls.push('unlock'); }
   prepare() { this.calls.push('prepare'); return this.gate; }
   start(runId: number, plan: Plan, mix: MixLevels, master: number) { this.calls.push('start'); this.started.push({ runId, plan, mix, master }); }
-  setMix() { this.calls.push('mix'); }
+  mixes: { mix: MixLevels; glide: number }[] = [];
+  setMix(mix: MixLevels, glide = 0) { this.calls.push('mix'); this.mixes.push({ mix, glide }); }
+  setBalance() { this.calls.push('balance'); }
   setMaster() { this.calls.push('master'); }
   pause() { this.calls.push('pause'); }
   resume() { this.calls.push('resume'); }
@@ -29,15 +32,33 @@ function status(runId: number, t: number, state: CoreStatus['state'] = 'playing'
   return { runId, state, t, end: 300, envelope: 1, peak: 0.5, limited: 0, rendered: 0 };
 }
 
-let store: MemoryStore, journal: Journal, engine: FakeEngine, settings: Settings;
+let store: MemoryStore, journal: Journal, engine: FakeEngine, settings: SessionInput;
 const make = () => new Session(engine, journal, store, () => settings);
 
 beforeEach(() => {
   store = new MemoryStore();
   journal = new Journal(store);
   engine = new FakeEngine();
-  settings = defaults();
-  settings.minutes = 5;
+  settings = { mix: { ...silentMix(), forest: 1, rain: 0.5 }, master: 100, timer: { ...defaultTimer(), minutes: 5 }, balance: true };
+});
+
+describe('Call announced as a lock-screen pause (iPhone, 16.12.2026)', () => {
+  test('remote pause followed by an interrupted context becomes a system interruption', async () => {
+    const s = make();
+    await s.toggle();
+    s.pause('remote');
+    expect(s.state).toBe('paused');
+    s.handle({ type: 'context', state: 'interrupted' });
+    expect(s.state).toBe('interrupted');
+    expect(s.pauseReason).toBe('system');
+  });
+  test('a user pause stays a pause when the context is suspended later', async () => {
+    const s = make();
+    await s.toggle();
+    s.pause('user');
+    s.handle({ type: 'context', state: 'interrupted' });
+    expect(s.state).toBe('paused');
+  });
 });
 
 describe('Session transport', () => {
@@ -47,10 +68,10 @@ describe('Session transport', () => {
     expect(s.state).toBe('playing');
     expect(engine.calls.slice(0, 3)).toEqual(['unlock', 'prepare', 'start']);
     expect(engine.started[0].plan).toEqual(makePlan(300));
-    expect(engine.started[0].mix).toEqual({ forest: 1, rain: 0.5, ocean: 0 });
+    expect(engine.started[0].mix).toEqual({ ...silentMix(), forest: 1, rain: 0.5 });
   });
   test('a silent mix does not start', async () => {
-    for (const c of Object.values(settings.channels)) c.on = false;
+    settings.mix = silentMix();
     const s = make();
     await s.toggle();
     expect(s.state).toBe('ready');
@@ -171,20 +192,23 @@ describe('T08 · forced close and restart (R24–R25)', () => {
     expect(store.getItem(ACTIVE_RUN_KEY)).toBeNull();
     expect(new Session(new FakeEngine(), journal, store, () => settings).previous).toBeNull();
   });
-  test('settings survive a restart and garbage falls back to defaults', () => {
-    settings.channels.rain.level = 35;
-    settings.master = 70;
-    saveSettings(store, settings);
-    const back = loadSettings(store);
-    expect(back.channels.rain.level).toBe(35);
-    expect(back.master).toBe(70);
-    store.setItem(SETTINGS_KEY, '{"master":999,"channels":{"rain":{"level":"x"}},"fadeType":"loud"}');
-    const clean = loadSettings(store);
-    expect(clean.master).toBe(100);
-    expect(clean.channels.rain.level).toBe(50);
-    expect(clean.fadeType).toBe('soft');
-    store.setItem(SETTINGS_KEY, 'not json');
-    expect(loadSettings(store)).toEqual(defaults());
+  test('a scene change while playing glides over 4 s and keeps the timer (R05)', async () => {
+    const s = make();
+    await s.toggle();
+    settings.mix = { ...silentMix(), fire: 0.8 };
+    s.mixChanged(true);
+    expect(engine.mixes.at(-1)).toEqual({ mix: settings.mix, glide: 4 });
+    expect(engine.calls.filter(c => c === 'start')).toHaveLength(1);
+    s.mixChanged();
+    expect(engine.mixes.at(-1)?.glide).toBe(0);
+  });
+  test('a scene change while paused applies at once and stays paused', async () => {
+    const s = make();
+    await s.toggle();
+    await s.toggle();
+    s.mixChanged(true);
+    expect(engine.mixes.at(-1)?.glide).toBe(0);
+    expect(s.state).toBe('paused');
   });
 });
 

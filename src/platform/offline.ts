@@ -8,11 +8,13 @@ export type OfflineState = 'unsupported' | 'dev' | 'checking' | 'ready' | 'incom
 export interface BuildManifest {
   build: string;
   cache: string;
+  /** Total size of the offline set (P2). */
+  bytes?: number;
   files: string[];
 }
 
 export interface OfflineHooks {
-  onState(state: OfflineState, detail?: string): void;
+  onState(state: OfflineState, detail?: string, manifest?: BuildManifest): void;
   onUpdateReady(apply: () => void): void;
 }
 
@@ -25,23 +27,51 @@ export async function checkCache(manifest: BuildManifest): Promise<string[]> {
   return missing;
 }
 
-export function setupOffline(journal: Journal, hooks: OfflineHooks, canReload: () => boolean): void {
-  if (import.meta.env.DEV) { hooks.onState('dev'); return; }
+export interface OfflineControl {
+  /** Check the cache again (after the browser may have cleared it). */
+  verify(): Promise<void>;
+  /** Download the missing files of this build into its cache (T10). */
+  restore(): Promise<void>;
+}
+
+const NONE: OfflineControl = { verify: async () => {}, restore: async () => {} };
+
+export function setupOffline(journal: Journal, hooks: OfflineHooks, canReload: () => boolean): OfflineControl {
+  if (import.meta.env.DEV) { hooks.onState('dev'); return NONE; }
   if (!('serviceWorker' in navigator) || !isSecureContext) {
     journal.add('sw-unavailable', { secure: isSecureContext });
     hooks.onState('unsupported');
-    return;
+    return NONE;
   }
   hooks.onState('checking');
+  let manifest: BuildManifest | null = null;
   const verify = async () => {
     try {
-      const manifest = await (await fetch('./build.json', { cache: 'no-cache' })).json() as BuildManifest;
+      // The cached copy answers offline; the network one is fresher online.
+      manifest = await (await fetch('./build.json', { cache: 'no-cache' })).json() as BuildManifest;
       const missing = await checkCache(manifest);
       journal.add('offline-check', { build: manifest.build, missing: missing.length });
-      hooks.onState(missing.length ? 'incomplete' : 'ready', missing.slice(0, 3).join(', '));
+      hooks.onState(missing.length ? 'incomplete' : 'ready', missing.slice(0, 3).join(', '), manifest);
     } catch (error) {
       hooks.onState('error', String(error));
     }
+  };
+  const restore = async () => {
+    if (!manifest) await verify();
+    if (!manifest) return;
+    const cache = await caches.open(manifest.cache);
+    const missing = await checkCache(manifest);
+    journal.add('offline-restore', { missing: missing.length });
+    for (const file of missing) {
+      const url = new URL(file, location.href).href;
+      try {
+        const r = await fetch(url, { cache: 'reload' });
+        if (r.ok) await cache.put(url, r);
+      } catch (error) {
+        journal.add('offline-restore-failed', { file, message: String(error) });
+      }
+    }
+    await verify();
   };
   navigator.serviceWorker.register('./sw.js').then(reg => {
     journal.add('sw-registered', { scope: reg.scope, active: !!reg.active, waiting: !!reg.waiting });
@@ -80,4 +110,5 @@ export function setupOffline(journal: Journal, hooks: OfflineHooks, canReload: (
     reloading = true;
     location.reload();
   });
+  return { verify, restore };
 }

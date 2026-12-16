@@ -1,376 +1,755 @@
-// Tapalog Relax · P1 audio player for the iPhone lock-screen test.
+// Tapalog Relax · P2 "First evening": scenes, player, mixer, library,
+// collection with drafts, timer, settings, four languages, offline set.
 import './ui/styles.css';
 import { AudioEngine, type OutputMode } from './audio/engine.ts';
-import { FADE_TYPES, fadeCurve, gainAt, makePlan, type FadeType, type Plan } from './audio/envelope.ts';
+import { FADE_TYPES, fadeCurve, gainAt, type Plan } from './audio/envelope.ts';
+import { SOURCE_IDS, SOURCES, type Category, type SourceId } from './audio/sources.ts';
+import { builtinId, Collection } from './model/collection.ts';
+import { ATTACKS, audible, DURATIONS, mixOf, type Recipe } from './model/recipe.ts';
+import { IdbRepository, MemoryRepository, type Repository } from './model/repository.ts';
+import { quickExample } from './model/scenes.ts';
+import { cleanSettings, detectLang, LANGS, SETTINGS_META, type AppSettings } from './model/settings.ts';
 import { Journal } from './platform/journal.ts';
-import { setupOffline, type OfflineState } from './platform/offline.ts';
-import { deviceFacts, standalone, watchPlatform } from './platform/platform.ts';
-import { Session } from './session/session.ts';
-import { anyAudible, CHANNELS, DURATIONS, loadSettings, saveSettings, type ChannelId, type Settings } from './session/settings.ts';
+import { setupOffline, type BuildManifest, type OfflineControl, type OfflineState } from './platform/offline.ts';
+import { deviceFacts, setNowPlaying, standalone, watchPlatform } from './platform/platform.ts';
+import { planFor, Session, type SessionInput } from './session/session.ts';
+import { icon, sceneArt, sourceIcon } from './ui/art.ts';
 import { $, clock, escape, h } from './ui/dom.ts';
-import { SCENE } from './ui/scene.ts';
+import { DICTS, lang, sceneName, setLang, sourceName, sourceNote, t, type MessageKey } from './ui/i18n.ts';
 
 declare const __BUILD__: string;
 export const BUILD = __BUILD__;
 
+type Screen = 'gallery' | 'player' | 'mixer' | 'library' | 'timer' | 'collection' | 'settings';
+
 const store = localStorage;
 const journal = new Journal(store);
-const settings: Settings = loadSettings(store);
 const params = new URLSearchParams(location.search);
 const speed = Math.max(1, Math.min(240, Number(params.get('speed')) || 1));
-const engine = new AudioEngine(settings.outputMode);
-const session = new Session(engine, journal, store, () => settings, speed);
+const engine = new AudioEngine('direct');
+const root = $('#app');
 
-journal.add('app-open', { build: BUILD, speed, ...deviceFacts() });
-engine.on(m => session.handle(m));
-watchPlatform(journal, session);
-
-const NAMES: Record<ChannelId, string> = { forest: 'Лес', rain: 'Дождь', ocean: 'Прибой' };
-const NOTES: Record<ChannelId, string> = {
-  forest: 'Greenfield Park, запись с опушки, CC0',
-  rain: 'Синтез P0: лёгкие капли по листве',
-  ocean: 'Синтез P0: волна каждые 12–16 с',
-};
-const FADE_NAMES: Record<FadeType, string> = { uniform: 'Равномерное', fast: 'Быстрое в начале', soft: 'Мягкое' };
-const STATE_NAMES: Record<string, string> = {
-  ready: 'Готово к запуску', preparing: 'Подготовка звука…', playing: 'Сейчас играет', paused: 'Пауза',
-  interrupted: 'Прервано системой', ended: 'Сеанс завершён', error: 'Ошибка',
-};
-type Tab = 'mixer' | 'timer' | 'check';
-let tab: Tab = 'mixer';
+let col: Collection;
+let settings: AppSettings;
+let session: Session;
+let currentId = builtinId('lake');
+let screen: Screen = 'gallery';
+let backTo: Screen = 'player';
+let galleryPick = currentId;
+let category: Category | 'all' = 'all';
+let collectionTab: 'mine' | 'catalog' = 'mine';
+let comparing = false;
+let dragging = false;
 let offline: OfflineState = 'checking';
 let offlineDetail = '';
-let applyUpdate: (() => void) | null = null;
+let manifest: BuildManifest | null = null;
+let offlineControl: OfflineControl | null = null;
 let pcAvailable = false;
+let applyUpdate: (() => void) | null = null;
+let shownScene = '';
 
-const save = () => saveSettings(store, settings);
-const sessionPlan = (): Plan => session.plan && session.active ? session.plan : session.state === 'ended' && session.plan ? session.plan
-  : makePlan(settings.minutes * 60, { attack: settings.attack, fade: settings.fade, type: settings.fadeType });
+const current = (): Recipe => col.working(currentId);
+const nameOf = (id: string): string => {
+  const c = col.get(id);
+  return c ? (c.builtin ? sceneName(c.builtin) : c.name ?? '…') : '…';
+};
+const input = (): SessionInput => {
+  const r = comparing ? col.original(currentId) : current();
+  return { mix: mixOf(r), master: settings.master, timer: r.timer, balance: settings.balance };
+};
+const saveSettings = () => col.putMeta(SETTINGS_META, settings);
+const apply = (glide: boolean | number = 0) => session.mixChanged(glide);
+const layersText = (r: Recipe) => r.layers.filter(l => l.on && l.level > 0).map(l => sourceName(l.source)).join(' · ');
 
-// ---------- static frame ----------
-const app = $('#app');
-app.innerHTML = `
-<header class="between"><strong>Tapalog <span>Relax</span></strong>
- <span class="row"><span class="chip" id="build"></span><span class="chip" id="offline"></span></span></header>
-<div id="notices"></div>
-${SCENE}
-<section class="hero" aria-live="polite"><small id="state"></small><div class="time" id="time">60:00</div><p id="sub"></p></section>
-<div class="transport">
- <button id="stop" aria-label="Завершить сеанс">Завершить</button>
- <button id="play" class="play">Начать</button>
- <button id="extend" aria-label="Добавить 15 минут">+15 мин</button>
-</div>
-<svg class="graph" id="graph" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"></svg>
-<div class="legend"><span>0:00</span><span id="fadeAt"></span><span id="endAt"></span></div>
-<nav class="tabs" role="tablist">
- <button role="tab" data-tab="mixer">Микшер</button><button role="tab" data-tab="timer">Таймер</button><button role="tab" data-tab="check">Проверка</button>
-</nav>
-<section id="panel" class="panel"></section>
-<footer>Сборка <span id="build2"></span> · звук только по нажатию · данные остаются на устройстве</footer>`;
+// ---------- boot ----------
+async function openRepository(): Promise<Repository> {
+  // Private modes and damaged profiles can refuse or hang: fall back to memory.
+  const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('IndexedDB timeout')), 4000));
+  try {
+    if (!('indexedDB' in self)) throw new Error('no IndexedDB');
+    return await Promise.race([IdbRepository.open(), timeout]);
+  } catch (error) {
+    journal.add('storage-fallback', { message: String(error) });
+    return new MemoryRepository();
+  }
+}
 
-$('#build').textContent = BUILD.split('-').slice(0, 2).join('-');
-$('#build2').textContent = BUILD;
-$('#play').onclick = () => void session.toggle();
-$('#stop').onclick = () => session.stop();
-$('#extend').onclick = () => session.extend();
-for (const b of app.querySelectorAll<HTMLButtonElement>('[data-tab]')) b.onclick = () => { tab = b.dataset.tab as Tab; renderPanel(); };
+async function boot(): Promise<void> {
+  journal.add('app-open', { build: BUILD, speed, ...deviceFacts() });
+  const repo = await openRepository();
+  col = await Collection.open(repo, (error, what) => {
+    journal.add('write-error', { what, message: String(error) });
+    notice(t('notice.writeFail', { what }), 'warn');
+  });
+  settings = cleanSettings(col.meta[SETTINGS_META]);
+  setLang(settings.language === 'auto' ? detectLang(navigator.languages?.length ? navigator.languages : [navigator.language]) : settings.language);
+  engine.setMode(settings.outputMode);
+  session = new Session(engine, journal, store, input, speed);
+  engine.on(m => session.handle(m));
+  watchPlatform(journal, session);
 
-// ---------- panels ----------
-function renderPanel(): void {
-  for (const b of app.querySelectorAll<HTMLButtonElement>('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
-  const panel = $('#panel');
-  if (tab === 'mixer') panel.innerHTML = mixerHtml();
-  if (tab === 'timer') panel.innerHTML = timerHtml();
-  if (tab === 'check') panel.innerHTML = checkHtml();
-  bindPanel();
+  if (col.has(settings.current)) currentId = settings.current!;
+  galleryPick = currentId;
+  // R04, R25: restore the last composition and its draft, never the sound.
+  screen = settings.started ? 'player' : 'gallery';
+  journal.add('restore', { composition: currentId, draft: col.dirty(currentId), storage: col.storage, lang: lang() });
+
+  if (repo.kind === 'memory') notice(t('notice.storageFail'), 'warn');
+  if (session.previous) {
+    const p = session.previous;
+    notice(t('notice.previous', { t: clock(p.t), end: clock(p.end) }), 'warn');
+  }
+  if (speed > 1) notice(t('notice.speed', { n: speed }), 'warn');
+  if (!isSecureContext) notice(t('notice.insecure'), 'warn');
+
+  let lastLive = 0, pendingLive = false, prevState = session.state;
+  session.onChange(() => {
+    if (session.state !== prevState) {
+      prevState = session.state;
+      if (session.state !== 'playing' && comparing) stopCompare();
+      render();
+      return;
+    }
+    const now = performance.now();
+    if (now - lastLive > 200) { lastLive = now; live(); }
+    else if (!pendingLive) { pendingLive = true; setTimeout(() => { pendingLive = false; lastLive = performance.now(); live(); }, 200); }
+  });
+
+  offlineControl = setupOffline(journal, {
+    onState(state, detail, m) {
+      offline = state; offlineDetail = detail ?? '';
+      if (m) manifest = m;
+      if (state === 'incomplete') notice(t('offline.needed', { files: offlineDetail }), 'warn', [t('offline.restore'), () => void offlineControl?.restore()]);
+      renderBadge();
+      if (screen === 'settings') render();
+    },
+    onUpdateReady(fn) {
+      applyUpdate = fn;
+      notice(t('notice.update'), '', [t('notice.updateBtn'), () => {
+        if (session.active) notice(t('notice.finishFirst'), 'warn'); else applyUpdate?.();
+      }]);
+    },
+  }, () => !session.active);
+
+  checkPc();
+  addEventListener('online', () => { checkPc(); void offlineControl?.verify(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { if (comparing) stopCompare(); void col.flush(); }
+    else { checkPc(); live(); }
+  });
+  addEventListener('pagehide', () => { void col.flush(); });
+  addEventListener('blur', () => { if (comparing) stopCompare(); });
+  render();
+}
+
+// ---------- navigation and composition switching ----------
+function go(next: Screen): void {
+  if (comparing) stopCompare();
+  if (next === 'gallery') galleryPick = currentId;
+  if (screen === 'player' || screen === 'mixer') backTo = screen;
+  screen = next;
+  render();
+  root.querySelector('.view')?.scrollTo(0, 0);
+}
+
+/** Switch composition: glide while playing (R05), keep pause and the timer. */
+function switchTo(id: string, play = false): void {
+  if (!col.has(id)) return;
+  if (comparing) stopCompare();
+  const changed = id !== currentId;
+  currentId = id;
+  settings.current = id;
+  settings.started = true;
+  saveSettings();
+  if (changed) {
+    journal.add('composition', { id, scene: current().scene, draft: col.dirty(id), session: session.state });
+    if (session.active) apply(true);
+  }
+  // Must stay synchronous inside the tap: Play unlocks audio on iOS.
+  if (play && !session.active && audible(current())) void session.toggle();
+  render();
+}
+
+function neighbour(step: number): string {
+  const list = col.list();
+  const i = list.findIndex(c => c.id === currentId);
+  return list[(i + step + list.length) % list.length].id;
+}
+
+// ---------- edits ----------
+function edit(fn: (r: Recipe) => void, record = true): void {
+  col.edit(currentId, fn, record);
+  apply();
+}
+
+function toggleLayer(source: SourceId): void {
+  edit(r => {
+    const l = r.layers.find(x => x.source === source);
+    if (l) l.on = !l.on;
+  });
+  settings.selected = source;
+  saveSettings();
+  const l = current().layers.find(x => x.source === source);
+  journal.add('layer', { source, on: l?.on, level: l?.level });
+}
+
+function libraryTap(source: SourceId): void {
+  const has = current().layers.some(l => l.source === source);
+  edit(r => {
+    if (has) r.layers = r.layers.filter(l => l.source !== source);
+    else r.layers.push({ source, level: SOURCES[source].start, on: true });
+  });
+  if (!has) { settings.selected = source; saveSettings(); }
+  journal.add(has ? 'layer-remove' : 'layer-add', { source });
+}
+
+function startCompare(): void {
+  if (comparing || !col.dirty(currentId)) return;
+  comparing = true;
+  journal.add('compare', { on: true });
+  apply(0.8);
+  const b = root.querySelector<HTMLElement>('#compare');
+  if (b) { b.classList.add('on'); b.firstElementChild!.textContent = t('mixer.comparing'); }
+  root.querySelector('#tracks')?.classList.add('comparing');
+}
+
+function stopCompare(): void {
+  if (!comparing) return;
+  comparing = false;
+  journal.add('compare', { on: false });
+  apply(0.8);
+  const b = root.querySelector<HTMLElement>('#compare');
+  if (b) { b.classList.remove('on'); b.firstElementChild!.textContent = t('mixer.compare'); }
+  root.querySelector('#tracks')?.classList.remove('comparing');
+}
+
+// ---------- rendering ----------
+function render(): void {
+  if (!col) return;
+  const recipe = current();
+  if (shownScene !== recipe.scene) setBackground(recipe.scene);
+  const view = ({
+    gallery: galleryHtml, player: playerHtml, mixer: mixerHtml, library: libraryHtml,
+    timer: timerHtml, collection: collectionHtml, settings: settingsHtml,
+  } as Record<Screen, () => string>)[screen]();
+  const old = root.querySelector('.view');
+  const keep = old && old.getAttribute('data-screen') === screen ? old.scrollTop : 0;
+  const v = root.querySelector<HTMLElement>('.view') ?? root.appendChild(h('div', { class: 'view' }));
+  v.setAttribute('data-screen', screen);
+  v.className = 'view ' + (screen === 'player' ? 'clear' : 'dim');
+  v.innerHTML = view;
+  v.scrollTop = keep;
+  live();
+  setNowPlaying(nameOf(currentId), layersText(recipe) || 'Tapalog Relax');
+}
+
+function setBackground(scene: Recipe['scene']): void {
+  shownScene = scene;
+  let bg = root.querySelector('.bg');
+  if (!bg) bg = root.insertBefore(h('div', { class: 'bg' }), root.firstChild);
+  const layer = h('div', { class: 'bg-layer' });
+  layer.innerHTML = sceneArt(scene);
+  bg.append(layer);
+  requestAnimationFrame(() => layer.classList.add('in'));
+  // Older layers leave after the cross-fade.
+  setTimeout(() => { while (bg!.children.length > 1) bg!.firstElementChild!.remove(); }, 1600);
+}
+
+const head = (title: string, back: Screen | null = 'player') =>
+  `<header class="bar">${back ? `<button class="icon" data-act="go" data-to="${back}" aria-label="${t('nav.back')}">${icon('back')}</button>` : '<span></span>'}
+   <h2>${escape(title)}</h2><button class="icon" data-act="go" data-to="player" aria-label="${t('nav.close')}">${icon('x')}</button></header>`;
+
+function galleryHtml(): string {
+  const scenes = col.list().filter(c => c.builtin);
+  const fav = settings.favourite && col.has(settings.favourite) ? settings.favourite : null;
+  return `<header class="top"><span></span><small class="brand">TAPALOG RELAX</small>
+     ${settings.started ? `<button class="icon" data-act="go" data-to="player" aria-label="${t('nav.close')}">${icon('x')}</button>` : '<span></span>'}</header>
+   <h1>${t('gallery.title')}</h1><p class="mini">${t('gallery.sub')}</p>
+   ${fav ? favChip(fav) : ''}
+   <div class="tiles">${scenes.map(c => tile(c.id, c.id === galleryPick, 'pick')).join('')}</div>
+   ${settings.started ? '' : `<button class="wide glass" data-act="quick">${icon('rain')} ${t('gallery.quick')}</button>`}
+   <button class="mint big sticky" data-act="open">${t('gallery.open')}</button>`;
+}
+
+function tile(id: string, chosen: boolean, act: string): string {
+  const dirty = col.dirty(id), fav = settings.favourite === id;
+  return `<button class="tile ${chosen ? 'chosen' : ''}" data-act="${act}" data-id="${escape(id)}" aria-pressed="${chosen}">
+    ${sceneArt(col.working(id).scene, 'thumb')}
+    <span class="tile-name">${dirty ? `<i class="dot" role="img" aria-label="${t('collection.changed')}"></i>` : ''}${escape(nameOf(id))}</span>
+    ${fav ? `<span class="fav" role="img" aria-label="${t('collection.favMark')}">${icon('star', true)}</span>` : ''}
+  </button>`;
+}
+
+function favChip(id: string): string {
+  return `<button class="chip favchip" data-act="favplay" aria-label="${t('player.favourite')}: ${escape(nameOf(id))}">${icon('star', true)} ${escape(nameOf(id))} ${icon('play', true)}</button>`;
+}
+
+function playerHtml(): string {
+  const r = current();
+  const fav = settings.favourite && col.has(settings.favourite) && settings.favourite !== currentId ? settings.favourite : null;
+  return `<header class="top"><button class="icon round" data-act="go" data-to="collection" aria-label="${t('player.collection')}">${icon('heart')}</button>
+     <small class="brand">TAPALOG RELAX</small>
+     <button class="icon round gear" data-act="go" data-to="settings" aria-label="${t('player.settings')}">${icon('gear')}</button></header>
+   <section class="hero" id="hero">
+    <small id="state" aria-live="polite"></small>
+    <button class="title" data-act="go" data-to="gallery" aria-label="${t('player.changeScene')}: ${escape(nameOf(currentId))}">${escape(nameOf(currentId))}${col.dirty(currentId) ? `<i class="dot" role="img" aria-label="${t('collection.changed')}"></i>` : ''}</button>
+    <p class="layers">${escape(layersText(r)) || t('player.silent')}</p>
+    <div class="time" id="time"></div>
+    <p class="sub" id="sub"></p>
+   </section>
+   ${fav ? `<div class="center">${favChip(fav)}</div>` : ''}
+   <div class="center"><button class="chip" data-act="go" data-to="timer">${icon('clock')} ${t('player.minutes', { n: r.timer.minutes })}</button></div>
+   <div class="transport">
+    <button class="icon round" data-act="prev" aria-label="${t('player.prev')}">${icon('back')}</button>
+    <button class="play" id="play" data-act="play"></button>
+    <button class="icon round" data-act="next" aria-label="${t('player.next')}">${icon('next')}</button>
+   </div>
+   <div class="session-row" id="sessionRow">
+    <button data-act="stop" id="stop">${t('player.stop')}</button><button data-act="extend" id="extend">${t('player.extend')}</button>
+   </div>
+   <nav class="dock glass">
+    <button data-act="go" data-to="mixer">${icon('mix')}<span>${t('dock.mixer')}</span></button>
+    <button data-act="go" data-to="library">${icon('lib')}<span>${t('dock.sounds')}</span></button>
+    <button data-act="go" data-to="timer">${icon('clock')}<span>${t('dock.timer')}</span></button>
+   </nav>`;
 }
 
 function mixerHtml(): string {
-  return `<div class="glass master"><span>Общая</span>
-   <input type="range" id="master" min="0" max="100" value="${settings.master}" aria-label="Общая громкость"><output id="masterOut">${settings.master}%</output></div>` +
-    CHANNELS.map(id => {
-      const c = settings.channels[id], sel = settings.selected === id;
-      return `<div class="glass track ${sel ? 'selected' : ''} ${c.on ? '' : 'off'}" data-ch="${id}">
-       <div class="head">
-        <button class="toggle" data-toggle="${id}" aria-pressed="${c.on}" aria-label="${NAMES[id]}: ${c.on ? 'выключить' : 'включить'}">${c.on ? '✓' : '+'}</button>
-        <button class="name" data-select="${id}" aria-expanded="${sel}">${NAMES[id]}<br><span class="mini">${NOTES[id]}</span></button>
-        <span class="pct" id="pct-${id}">${c.on ? c.level + '%' : 'Выкл.'}</span>
-       </div>
-       ${sel ? `<input type="range" min="0" max="100" value="${c.level}" data-level="${id}" aria-label="Громкость: ${NAMES[id]}">` : ''}
-      </div>`;
-    }).join('') +
-    `<p class="mini">Ползунок открыт у выбранной карточки. Кнопка слева выключает звук и возвращает прежний уровень. Изменения слышны сразу и не трогают таймер.</p>`;
+  const r = current();
+  const dirty = col.dirty(currentId);
+  const sel = r.layers.some(l => l.source === settings.selected) ? settings.selected : r.layers[0]?.source;
+  const track = (l: Recipe['layers'][number]) => {
+    const name = sourceName(l.source);
+    return `<div class="track glass ${l.source === sel ? 'selected' : ''} ${l.on ? '' : 'off'}">
+      <div class="head">
+       <button class="toggle" data-act="toggle" data-src="${l.source}" aria-pressed="${l.on}" aria-label="${t(l.on ? 'mixer.on' : 'mixer.offLabel', { name })}">${icon(l.on ? 'check' : 'plus')}</button>
+       <button class="name" data-act="select" data-src="${l.source}" aria-expanded="${l.source === sel}"><span class="srcicon">${sourceIcon(l.source)}</span>${name}<br><span class="mini">${sourceNote(l.source)}</span></button>
+       <span class="pct" id="pct-${l.source}">${l.on ? l.level + '%' : t('mixer.off')}</span>
+      </div>
+      ${l.source === sel ? `<input type="range" min="0" max="100" value="${l.level}" data-level="${l.source}" aria-label="${t('mixer.level', { name })}" aria-valuetext="${l.level}%">` : ''}
+     </div>`;
+  };
+  return head(nameOf(currentId)) +
+    (col.conflicts.has(currentId) ? `<p class="notice-inline">${t('mixer.conflict')}</p>` : '') +
+    `<div class="glass master"><span>${t('mixer.master')}</span>
+      <input type="range" id="master" min="0" max="100" value="${settings.master}" aria-label="${t('mixer.master')}" aria-valuetext="${settings.master}%"><output id="masterOut">${settings.master}%</output></div>
+    <div id="tracks" class="tracks">${r.layers.length ? r.layers.map(track).join('') : `<p class="mini">${t('mixer.empty')}</p>`}</div>
+    <button class="glass wide" data-act="go" data-to="library">${t('mixer.add')}</button>
+    <div class="edit-row">
+     <button class="icon round" data-act="undo" aria-label="${t('mixer.undo')}" ${col.canUndo(currentId) ? '' : 'disabled'}>${icon('undo')}</button>
+     <div class="center" ${dirty ? '' : 'hidden'}><button class="chip compare" id="compare"><span>${t('mixer.compare')}</span></button><div class="hint">${t('mixer.compareHint')}</div></div>
+     <button class="icon round" data-act="redo" aria-label="${t('mixer.redo')}" ${col.canRedo(currentId) ? '' : 'disabled'}>${icon('redo')}</button>
+    </div>
+    <div class="draft-row" ${dirty ? '' : 'hidden'}>
+     <button class="mint" data-act="save">${t('mixer.save')}</button>
+     <button data-act="saveNew">${t('mixer.saveNew')}</button>
+     <button data-act="revert">${t('mixer.revert')}</button>
+    </div>`;
 }
 
-function curveIcon(type: FadeType): string {
+function libraryHtml(): string {
+  const r = current();
+  const cats: (Category | 'all')[] = ['all', 'water', 'forest', 'cozy'];
+  const list = SOURCE_IDS.filter(id => category === 'all' || SOURCES[id].categories.includes(category));
+  return head(t('library.title'), backTo === 'mixer' ? 'mixer' : 'player') +
+    `<div class="scroll" role="tablist">${cats.map(c => `<button class="chip ${c === category ? 'on' : ''}" role="tab" aria-selected="${c === category}" data-act="cat" data-cat="${c}">${t(('cat.' + c) as MessageKey)}</button>`).join('')}</div>
+    <p class="mini">${t('library.count', { n: r.layers.length })}</p>
+    <div class="tiles square">${list.map(id => {
+      const on = r.layers.some(l => l.source === id);
+      return `<button class="soundtile ${on ? 'chosen' : ''}" data-act="lib" data-src="${id}" aria-pressed="${on}" aria-label="${sourceName(id)}: ${on ? t('library.added') : t('library.add')}">
+        <span class="mark">${icon(on ? 'check' : 'plus')}</span><span class="big-ic">${sourceIcon(id)}</span><b>${sourceName(id)}</b><span class="mini">${sourceNote(id)}</span></button>`;
+    }).join('')}</div>`;
+}
+
+function curveIcon(type: (typeof FADE_TYPES)[number]): string {
   let d = '';
   for (let k = 0; k <= 30; k++) d += (k ? 'L' : 'M') + (2 + k * 1.8).toFixed(1) + ' ' + (2 + (1 - fadeCurve(type, k / 30)) * 20).toFixed(1);
-  return `<svg viewBox="0 0 58 24"><path d="${d}"/></svg>`;
+  return `<svg viewBox="0 0 58 24" aria-hidden="true"><path d="${d}"/></svg>`;
 }
 
 function timerHtml(): string {
-  const locked = session.active;
-  const auto = Math.min(30, settings.minutes / 2);
-  const fades = [1, 3, 5, 10, 15, 20, 30, 45].filter(x => x < settings.minutes);
-  return `<div class="glass"><p class="mini">Длительность</p><div class="seg">${DURATIONS.map(m =>
-      `<button data-min="${m}" aria-pressed="${settings.minutes === m}" ${locked ? 'disabled' : ''}>${m} мин</button>`).join('')}</div></div>
-   <div class="glass">
-    <label class="field">Плавный вход<select id="attack" ${locked ? 'disabled' : ''}>${[5, 10, 15, 30].map(s =>
-      `<option value="${s}" ${settings.attack === s ? 'selected' : ''}>${s} с</option>`).join('')}</select></label>
-    <label class="field">Длительность затухания<select id="fade" ${locked ? 'disabled' : ''}>
-     <option value="auto" ${settings.fade === 'auto' ? 'selected' : ''}>Авто · ${clock(auto * 60)}</option>
-     ${fades.map(m => `<option value="${m}" ${settings.fade === m * 60 ? 'selected' : ''}>${m} мин</option>`).join('')}</select></label>
-    <p class="mini">Тип затухания</p>
-    <div class="seg curves">${FADE_TYPES.map(t =>
-      `<button data-fadetype="${t}" aria-pressed="${settings.fadeType === t}" ${locked ? 'disabled' : ''}>${curveIcon(t)}${FADE_NAMES[t]}</button>`).join('')}</div>
-   </div>
-   <p class="mini">${locked ? 'Во время сеанса меняется только остаток: «+15 мин». Остальные параметры применятся к следующему запуску.' :
-      'Таймер считает реально проигранный звук. Пауза останавливает отсчёт. «+15 мин» до затухания сдвигает его начало, во время затухания плавно приподнимает звук за 45 с и ведёт к новому окончанию.'}</p>`;
+  const r = current(), tm = r.timer, locked = session.active;
+  const auto = Math.min(30, tm.minutes / 2);
+  const fades = [1, 3, 5, 10, 15, 20, 30, 45].filter(x => x < tm.minutes);
+  return head(t('timer.title')) +
+    `<div class="glass"><p class="mini">${t('timer.duration')}</p><div class="seg">${DURATIONS.map(m =>
+      `<button data-act="minutes" data-n="${m}" aria-pressed="${tm.minutes === m}" ${locked ? 'disabled' : ''}>${t('player.minutes', { n: m })}</button>`).join('')}</div></div>
+    <div class="glass">
+     <label class="field">${t('timer.attack')}<select id="attack" ${locked ? 'disabled' : ''}>${ATTACKS.map(s =>
+      `<option value="${s}" ${tm.attack === s ? 'selected' : ''}>${t('timer.sec', { n: s })}</option>`).join('')}</select></label>
+     <label class="field">${t('timer.fadeLength')}<select id="fade" ${locked ? 'disabled' : ''}>
+      <option value="auto" ${tm.fade === 'auto' ? 'selected' : ''}>${t('timer.auto', { t: clock(auto * 60) })}</option>
+      ${fades.map(m => `<option value="${m}" ${tm.fade === m * 60 ? 'selected' : ''}>${t('player.minutes', { n: m })}</option>`).join('')}</select></label>
+     <p class="mini">${t('timer.fadeType')}</p>
+     <div class="seg curves">${FADE_TYPES.map(f =>
+      `<button data-act="fadeType" data-type="${f}" aria-pressed="${tm.fadeType === f}" ${locked ? 'disabled' : ''}>${curveIcon(f)}${t(('fade.' + f) as MessageKey)}</button>`).join('')}</div>
+     <svg class="graph" id="graph" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"></svg>
+     <div class="legend"><span>0:00</span><span id="fadeAt"></span><span id="endAt"></span></div>
+    </div>
+    ${locked ? `<button class="glass wide" data-act="extend">${t('player.extend')}</button>` : ''}
+    <p class="mini">${t(locked ? 'timer.locked' : 'timer.help')}</p>
+    <button class="mint big" data-act="go" data-to="player">${t('timer.done')}</button>`;
 }
 
-function checkHtml(): string {
-  const i = engine.info();
-  const facts: [string, string][] = [
-    ['Запуск', standalone() ? 'С домашнего экрана' : 'В браузере'],
-    ['Вывод звука', i.outputMode === 'direct' ? 'А · Web Audio напрямую' : 'Б · Web Audio → медиапоток'],
-    ['Частота', i.sampleRate ? i.sampleRate + ' Гц' + (i.resampling ? ' (пересчёт из 22 050)' : ' (как в P0)') : 'после первого запуска'],
-    ['Аудиосессия iOS', i.audioSession === 'unsupported' ? 'нет API' : i.audioSession],
-    ['AudioContext', i.contextState],
-    ['Офлайн', offlineText()],
-    ['Лес загружен', engine.forestLoaded ? 'да' : 'ещё нет'],
-  ];
-  if (speed > 1) facts.unshift(['Ускорение', '×' + speed + ' — не для проверки на iPhone']);
-  const entries = journal.all().slice(-60).reverse();
-  return `<div class="glass"><dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${escape(v)}</dd>`).join('')}</dl></div>
-   <div class="glass"><p class="mini">Вариант вывода (для сравнения под блокировкой)</p>
-    <div class="seg">${(['direct', 'stream'] as OutputMode[]).map(m =>
-      `<button data-mode="${m}" aria-pressed="${settings.outputMode === m}" ${session.active ? 'disabled' : ''}>${m === 'direct' ? 'А · Web Audio' : 'Б · Медиапоток'}</button>`).join('')}</div>
-    <p class="mini">Смена варианта перезагружает страницу. Резерв из архитектуры — <a href="./p0/">эталон P0</a>: заранее подготовленный WAV и системный проигрыватель, до 5 минут.</p></div>
-   <div class="glass"><div class="between"><p class="mini">Журнал · ${journal.all().length} записей</p></div>
-    <div class="buttons">
-     <button id="share">Поделиться</button><button id="download">Скачать</button>
-     <button id="send" ${pcAvailable ? '' : 'hidden'}>Отправить на ПК</button><button id="copy">Скопировать</button>
-     <button id="clear">Очистить</button>
-    </div>
-    <pre class="log" id="log">${escape(entries.map(e => line(e.ts, e.ev, e.data)).join('\n'))}</pre></div>`;
+function collectionHtml(): string {
+  const all = col.list();
+  return head(t('collection.title')) +
+    `<div class="seg" role="tablist">${(['mine', 'catalog'] as const).map(k => `<button role="tab" data-act="ctab" data-tab="${k}" aria-pressed="${collectionTab === k}">${t(k === 'mine' ? 'collection.mine' : 'collection.catalog')}</button>`).join('')}</div>` +
+    (collectionTab === 'catalog' ? `<p class="glass mini">${t('collection.catalogSoon')}</p>` :
+      `<div class="tiles">${all.map(c => `<div class="tilewrap">${tile(c.id, c.id === currentId, 'openc')}
+        <button class="icon tilemore" data-act="more" data-id="${escape(c.id)}" aria-label="${t('collection.more')}: ${escape(nameOf(c.id))}">${icon('more')}</button></div>`).join('')}</div>`);
 }
+
+function settingsHtml(): string {
+  const facts: [string, string][] = [
+    [t('settings.offline'), offlineText()],
+    [t('settings.packs'), t('settings.basePack', { size: manifest?.bytes ? mb(manifest.bytes) : '—' })],
+    [t('settings.storage'), t(col.storage === 'indexeddb' ? 'settings.storage.indexeddb' : 'settings.storage.memory')],
+  ];
+  const i = engine.info();
+  const entries = journal.all().slice(-60).reverse();
+  return head(t('settings.title')) +
+    `<h3>${t('settings.language')}</h3><div class="glass langs">${(['auto', ...LANGS] as const).map(l =>
+      `<button data-act="lang" data-lang="${l}" aria-pressed="${settings.language === l}">${l === 'auto' ? t('lang.auto') : DICTS[l].langName}</button>`).join('')}</div>
+    <h3>${t('settings.sound')}</h3><div class="glass">
+     <div class="line">${t('settings.balance')}<button class="tog ${settings.balance ? 'on' : ''}" data-act="balance" role="switch" aria-checked="${settings.balance}" aria-label="${t('settings.balance')}"></button></div>
+     <p class="mini">${t('settings.balanceHint')}</p></div>
+    <h3>${t('settings.app')}</h3><div class="glass"><dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${escape(v)}</dd>`).join('')}</dl>
+     ${standalone() ? '' : `<p class="mini">${t('settings.install')}</p>`}<p class="mini">${t('settings.privacy')}</p></div>
+    <details class="glass"><summary>${t('settings.check')}</summary>
+     <dl class="facts"><dt>${t('settings.output')}</dt><dd>${i.outputMode === 'direct' ? t('settings.outputA') : t('settings.outputB')}</dd>
+      <dt>AudioContext</dt><dd>${escape(i.contextState)}${i.sampleRate ? ' · ' + i.sampleRate + ' Hz' : ''}</dd><dt>iOS audioSession</dt><dd>${escape(i.audioSession)}</dd></dl>
+     <div class="seg">${(['direct', 'stream'] as OutputMode[]).map(m =>
+      `<button data-act="mode" data-mode="${m}" aria-pressed="${settings.outputMode === m}" ${session.active ? 'disabled' : ''}>${m === 'direct' ? t('settings.outputA') : t('settings.outputB')}</button>`).join('')}</div>
+     <p class="mini">${t('settings.outputHint')} <a href="./p0/">P0</a></p>
+     <p class="mini">${t('settings.journal', { n: journal.all().length })}</p>
+     <div class="buttons">
+      <button data-act="share">${t('settings.share')}</button><button data-act="download">${t('settings.download')}</button>
+      <button data-act="send" ${pcAvailable ? '' : 'hidden'}>${t('settings.send')}</button><button data-act="copy">${t('settings.copy')}</button>
+      <button data-act="clear">${t('settings.clear')}</button>
+     </div>
+     <pre class="log">${escape(entries.map(e => line(e.ts, e.ev, e.data)).join('\n'))}</pre>
+    </details>
+    <p class="mini center">${t('settings.build', { b: BUILD })}</p>`;
+}
+
+const mb = (bytes: number) => (bytes / 1048576).toLocaleString(lang(), { maximumFractionDigits: 1 }) + ' MB';
 
 function line(ts: number, ev: string, data?: Record<string, unknown>): string {
-  const d = new Date(ts);
   const body = data ? Object.entries(data).filter(([k]) => k !== 'ua').map(([k, v]) => k + '=' + (typeof v === 'object' ? JSON.stringify(v) : String(v))).join(' ') : '';
-  return d.toTimeString().slice(0, 8) + ' ' + ev + ' ' + body;
+  return new Date(ts).toTimeString().slice(0, 8) + ' ' + ev + ' ' + body;
 }
 
-function bindPanel(): void {
-  const panel = $('#panel');
-  const master = panel.querySelector<HTMLInputElement>('#master');
-  if (master) master.oninput = () => {
-    settings.master = master.valueAsNumber;
-    $('#masterOut').textContent = settings.master + '%';
-    session.mixChanged();
-    save();
-  };
-  for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-toggle]')) b.onclick = () => {
-    const id = b.dataset.toggle as ChannelId;
-    settings.channels[id].on = !settings.channels[id].on;
-    settings.selected = id;
-    journal.add('channel', { id, on: settings.channels[id].on, level: settings.channels[id].level });
-    session.mixChanged();
-    save();
-    renderPanel();
-    renderStatus();
-  };
-  for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-select]')) b.onclick = () => {
-    settings.selected = b.dataset.select as ChannelId;
-    save();
-    renderPanel();
-  };
-  for (const r of panel.querySelectorAll<HTMLInputElement>('[data-level]')) {
-    const id = r.dataset.level as ChannelId;
-    r.oninput = () => {
-      settings.channels[id].level = r.valueAsNumber;
-      if (!settings.channels[id].on && r.valueAsNumber > 0) {
-        settings.channels[id].on = true;
-        const t = panel.querySelector(`[data-toggle="${id}"]`);
-        t?.setAttribute('aria-pressed', 'true');
-        if (t) t.textContent = '✓';
-        t?.closest('.track')?.classList.remove('off');
-      }
-      $('#pct-' + id).textContent = settings.channels[id].level + '%';
-      session.mixChanged();
-      renderStatus();
-    };
-    // One journal entry and one save per gesture (R38 counts a drag as one action).
-    r.onchange = () => {
-      journal.add('level', { id, level: settings.channels[id].level });
-      save();
-    };
-  }
-  for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-min]')) b.onclick = () => {
-    settings.minutes = Number(b.dataset.min);
-    if (typeof settings.fade === 'number' && settings.fade >= settings.minutes * 60) settings.fade = 'auto';
-    save(); renderPanel(); renderStatus();
-  };
-  const attack = panel.querySelector<HTMLSelectElement>('#attack');
-  if (attack) attack.onchange = () => { settings.attack = Number(attack.value); save(); renderStatus(); };
-  const fade = panel.querySelector<HTMLSelectElement>('#fade');
-  if (fade) fade.onchange = () => { settings.fade = fade.value === 'auto' ? 'auto' : Number(fade.value) * 60; save(); renderStatus(); };
-  for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-fadetype]')) b.onclick = () => {
-    settings.fadeType = b.dataset.fadetype as FadeType; save(); renderPanel(); renderStatus();
-  };
-  for (const b of panel.querySelectorAll<HTMLButtonElement>('[data-mode]')) b.onclick = () => {
-    if (session.active || settings.outputMode === b.dataset.mode) return;
-    settings.outputMode = b.dataset.mode as OutputMode;
-    journal.add('output-mode', { mode: settings.outputMode });
-    save();
-    location.reload();
-  };
-  const exportText = () => journal.export({ build: BUILD, device: deviceFacts(), engine: engine.info(), offline, speed });
-  const fileName = () => 'tapalog-relax-journal-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '.json';
-  const share = panel.querySelector<HTMLButtonElement>('#share');
-  if (share) share.onclick = async () => {
-    const file = new File([exportText()], fileName(), { type: 'application/json' });
-    try {
-      if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: 'Журнал Tapalog Relax' });
-      else await navigator.share({ title: 'Журнал Tapalog Relax', text: journal.text() });
-    } catch (e) { if ((e as Error).name !== 'AbortError') notice('Поделиться не удалось: ' + (e as Error).message, 'warn'); }
-  };
-  const download = panel.querySelector<HTMLButtonElement>('#download');
-  if (download) download.onclick = () => {
-    const a = h('a', { href: URL.createObjectURL(new Blob([exportText()], { type: 'application/json' })), download: fileName() });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL((a as HTMLAnchorElement).href), 5000);
-  };
-  const send = panel.querySelector<HTMLButtonElement>('#send');
-  if (send) send.onclick = async () => {
-    try {
-      const r = await fetch('./api/journal', { method: 'POST', headers: { 'content-type': 'application/json' }, body: exportText() });
-      notice(r.ok ? 'Журнал сохранён на ПК: ' + (await r.text()) : 'ПК ответил ошибкой ' + r.status, r.ok ? '' : 'warn');
-    } catch { notice('ПК недоступен. Используй «Поделиться» или «Скачать».', 'warn'); }
-  };
-  const copy = panel.querySelector<HTMLButtonElement>('#copy');
-  if (copy) copy.onclick = async () => {
-    try { await navigator.clipboard.writeText(journal.text()); notice('Журнал скопирован.'); } catch { notice('Копирование недоступно.', 'warn'); }
-  };
-  const clear = panel.querySelector<HTMLButtonElement>('#clear');
-  if (clear) clear.onclick = () => {
-    if (!confirm('Очистить журнал? Сначала сохрани его, если проверка не записана.')) return;
-    journal.clear();
-    journal.add('journal-cleared', { build: BUILD });
-    renderPanel();
-  };
-}
-
-// ---------- status ----------
 function offlineText(): string {
-  return ({ unsupported: 'нет (нужен HTTPS)', dev: 'режим разработки', checking: 'проверка…', ready: 'готово', incomplete: 'не все файлы: ' + offlineDetail, error: 'ошибка: ' + offlineDetail } as Record<OfflineState, string>)[offline];
+  return ({ unsupported: t('offline.unsupported'), dev: t('offline.dev'), checking: t('offline.checking'), ready: t('offline.ready'),
+    incomplete: t('offline.incomplete', { files: offlineDetail }), error: t('offline.none') + ': ' + offlineDetail } as Record<OfflineState, string>)[offline];
 }
 
-function renderStatus(): void {
+function renderBadge(): void {
+  document.documentElement.dataset.offline = offline;
+}
+
+// ---------- live parts (time, state, buttons) ----------
+const sessionPlan = (): Plan => (session.plan && (session.active || session.state === 'ended') ? session.plan : planFor(current().timer));
+
+function live(): void {
+  if (!col) return;
   const st = session.state, plan = sessionPlan();
-  const t = session.active || st === 'ended' ? session.status?.t ?? 0 : 0;
-  $('#state').textContent = STATE_NAMES[st] + (speed > 1 ? ' · ×' + speed : '');
-  $('#time').textContent = clock(st === 'ended' ? 0 : Math.max(0, plan.end - t));
-  const play = $('#play') as HTMLButtonElement;
-  play.textContent = st === 'playing' ? 'Пауза' : st === 'paused' || st === 'interrupted' ? 'Продолжить' : st === 'preparing' ? 'Загрузка…' : 'Начать';
-  play.disabled = st === 'preparing' || (!session.active && !anyAudible(settings));
-  ($('#stop') as HTMLButtonElement).disabled = !session.active;
-  ($('#extend') as HTMLButtonElement).disabled = !(st === 'playing' || st === 'paused' || st === 'interrupted');
-  let sub = '';
-  if (st === 'playing' || st === 'paused' || st === 'interrupted') {
-    const fadeStart = plan.ext ? plan.ext.at : plan.end - plan.fade;
-    sub = t < fadeStart ? 'затухание с ' + clock(fadeStart) + ' · уровень ' + Math.round(gainAt(plan, t) * 100) + '%'
-      : 'идёт затухание · уровень ' + Math.round(gainAt(plan, t) * 100) + '%';
-    if (st === 'interrupted') sub = 'Звук прерван (' + (session.pauseReason === 'media' ? 'вывод изменился' : session.pauseReason === 'other-instance' ? 'запущен в другом окне' : 'система') + '). Нажми «Продолжить».';
-  } else if (st === 'ended') {
-    sub = session.endReason === 'timer' ? 'Таймер завершён, звук выключен.' : 'Сеанс остановлен.';
-  } else if (st === 'error') {
-    sub = session.error;
-  } else {
-    sub = CHANNELS.filter(id => settings.channels[id].on && settings.channels[id].level > 0).map(id => NAMES[id] + ' ' + settings.channels[id].level + '%').join(' · ') || 'Включи хотя бы один звук';
+  const tNow = session.active || st === 'ended' ? session.status?.t ?? 0 : 0;
+  const stateEl = root.querySelector('#state');
+  if (stateEl) stateEl.textContent = t(('state.' + st) as MessageKey) + (speed > 1 ? ' · ×' + speed : '');
+  const time = root.querySelector('#time');
+  if (time) time.textContent = session.active ? clock(Math.max(0, plan.end - tNow)) : st === 'ended' ? '0:00' : clock(plan.end);
+  const play = root.querySelector<HTMLButtonElement>('#play');
+  if (play) {
+    const label = st === 'playing' ? t('player.pause') : st === 'paused' || st === 'interrupted' ? t('player.resume') : t('player.play');
+    play.innerHTML = icon(st === 'playing' ? 'pause' : 'play', st !== 'playing') + `<span class="sr">${label}</span>`;
+    play.setAttribute('aria-label', label);
+    play.disabled = st === 'preparing' || (!session.active && !audible(current()));
   }
-  $('#sub').textContent = sub;
-  renderGraph(plan, t);
+  const row = root.querySelector<HTMLElement>('#sessionRow');
+  if (row) row.hidden = !session.active;
+  const ext = root.querySelector<HTMLButtonElement>('#extend');
+  if (ext) ext.disabled = !(st === 'playing' || st === 'paused' || st === 'interrupted');
+  const sub = root.querySelector('#sub');
+  if (sub) {
+    let text = '';
+    if (st === 'interrupted') {
+      text = t(session.pauseReason === 'media' ? 'player.interrupt.media' : session.pauseReason === 'other-instance' ? 'player.interrupt.other' : 'player.interrupt.system');
+    } else if (st === 'playing' || st === 'paused') {
+      const fadeStart = plan.ext ? plan.ext.at : plan.end - plan.fade;
+      text = (tNow >= fadeStart ? t('player.fading') + ' · ' : '') + Math.round(gainAt(plan, tNow) * 100) + '%';
+    } else if (st === 'ended') {
+      text = t(session.endReason === 'timer' ? 'player.endedTimer' : 'player.endedUser');
+    } else if (st === 'error') {
+      text = t('notice.loadFail', { e: session.error });
+    }
+    sub.textContent = text;
+  }
+  const graph = root.querySelector('#graph');
+  if (graph) renderGraph(graph, plan, tNow);
 }
 
 let graphKey = '';
-function renderGraph(plan: Plan, t: number): void {
-  const key = JSON.stringify(plan);
-  const g = $('#graph');
-  if (key !== graphKey) {
+function renderGraph(g: Element, plan: Plan, tNow: number): void {
+  const key = JSON.stringify(plan) + screen;
+  if (key !== graphKey || !g.firstChild) {
     graphKey = key;
     let d = '';
-    const n = 240;
-    for (let k = 0; k <= n; k++) {
-      const x = k / n * 300, y = 60 - gainAt(plan, k / n * plan.end) * 54;
-      d += (k ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1);
-    }
+    for (let k = 0; k <= 240; k++) d += (k ? 'L' : 'M') + (k / 240 * 300).toFixed(1) + ' ' + (60 - gainAt(plan, k / 240 * plan.end) * 54).toFixed(1);
     g.innerHTML = `<line class="axis" x1="0" y1="60.5" x2="300" y2="60.5"/><path class="area" d="${d}L300 60L0 60Z"/><path class="curve" d="${d}"/><line class="pos" id="pos" x1="0" x2="0" y1="0" y2="64"/>`;
     const fadeStart = plan.ext ? plan.ext.at : plan.end - plan.fade;
-    $('#fadeAt').textContent = 'затухание ' + clock(fadeStart);
-    $('#endAt').textContent = clock(plan.end);
+    const fa = root.querySelector('#fadeAt'), ea = root.querySelector('#endAt');
+    if (fa) fa.textContent = clock(fadeStart);
+    if (ea) ea.textContent = clock(plan.end);
   }
-  const x = Math.min(300, t / plan.end * 300).toFixed(1);
+  const x = Math.min(300, tNow / plan.end * 300).toFixed(1);
   const pos = g.querySelector('#pos');
   pos?.setAttribute('x1', x);
   pos?.setAttribute('x2', x);
 }
 
-// ---------- notices ----------
-function notice(text: string, kind: '' | 'warn' | 'err' = '', action?: [string, () => void]): void {
-  const n = h('div', { class: 'notice ' + kind, role: 'status' });
-  n.textContent = text;
+// ---------- notices (fixed area: visible wherever the page is scrolled) ----------
+function notice(text: string, kind: '' | 'warn' = '', action?: [string, () => void]): void {
+  let area = document.getElementById('toasts');
+  if (!area) { area = h('div', { id: 'toasts', 'aria-live': 'polite' }); document.body.append(area); }
+  for (const old of area.children) if (old.getAttribute('data-text') === text) old.remove();
+  const n = h('div', { class: 'toast ' + kind, role: 'status', 'data-text': text });
+  n.append(h('span', {}, text));
+  const buttons = h('div', { class: 'row' });
   if (action) {
     const b = h('button', {}, action[0]);
     b.onclick = () => { action[1](); n.remove(); };
-    n.append(h('br'), b);
+    buttons.append(b);
   }
-  const close = h('button', { 'aria-label': 'Скрыть' }, 'Скрыть');
+  const close = h('button', {}, t('notice.hide'));
   close.onclick = () => n.remove();
-  n.append(' ', close);
-  $('#notices').append(n);
+  buttons.append(close);
+  n.append(buttons);
+  area.append(n);
+  if (!kind && !action) setTimeout(() => n.remove(), 5000);
 }
 
-if (session.previous) {
-  const p = session.previous;
-  notice(`Прошлый сеанс не завершился штатно (последняя отметка ${clock(p.t)} из ${clock(p.end)}). Звук не запускается сам. Запись есть в журнале.`, 'warn');
+// ---------- sheets ----------
+function sheet(title: string, body: string, bind: (s: HTMLElement) => void): void {
+  closeSheet();
+  const s = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title });
+  s.innerHTML = `<section><div class="between"><h3>${escape(title)}</h3><button class="icon" data-close aria-label="${t('nav.close')}">${icon('x')}</button></div>${body}</section>`;
+  s.addEventListener('click', e => { if (e.target === s || (e.target as Element).closest('[data-close]')) closeSheet(); });
+  document.body.append(s);
+  bind(s);
+  s.querySelector<HTMLElement>('input,button:not([data-close])')?.focus();
 }
-if (speed > 1) notice(`Ускоренный режим ×${speed}: только для проверки интерфейса на компьютере. Не использовать для теста iPhone.`, 'warn');
-if (!isSecureContext) notice('Страница открыта не по HTTPS: офлайн-копия и установка недоступны. Для iPhone используй адрес https://…', 'warn');
+function closeSheet(): void { document.querySelector('.sheet')?.remove(); }
 
-let lastRender = 0, pending = false;
-session.onChange(() => {
-  const now = performance.now();
-  if (now - lastRender > 200) { lastRender = now; renderStatus(); }
-  else if (!pending) { pending = true; setTimeout(() => { pending = false; lastRender = performance.now(); renderStatus(); }, 200); }
-  if (tab === 'timer' && (session.state !== prevState)) renderPanel();
-  if (tab === 'check' && (session.state !== prevState)) renderPanel();
-  prevState = session.state;
+function askName(title: string, initial: string, done: (name: string) => void): void {
+  sheet(title, `<label class="stack">${t('save.name')}<input id="nameInput" maxlength="80" value="${escape(initial)}"></label>
+    <div class="row"><button data-close>${t('save.cancel')}</button><button class="mint" id="nameOk">${t('save.ok')}</button></div>`, s => {
+    const input = s.querySelector<HTMLInputElement>('#nameInput')!;
+    const ok = () => { const v = input.value.trim(); if (!v) return; closeSheet(); done(v); };
+    s.querySelector<HTMLButtonElement>('#nameOk')!.onclick = ok;
+    input.onkeydown = e => { if (e.key === 'Enter') ok(); };
+  });
+}
+
+function moreSheet(id: string): void {
+  const c = col.get(id);
+  if (!c) return;
+  const fav = settings.favourite === id;
+  sheet(nameOf(id), `<button class="option" data-x="fav">${icon('star', fav)} ${t(fav ? 'collection.unfav' : 'collection.fav')}</button>
+    ${c.builtin ? '' : `<button class="option" data-x="rename">${t('collection.rename')}</button><button class="option danger" data-x="delete">${t('collection.delete')}</button>`}`, s => {
+    s.querySelector<HTMLButtonElement>('[data-x="fav"]')!.onclick = () => {
+      settings.favourite = fav ? null : id; saveSettings(); closeSheet(); render();
+    };
+    const rn = s.querySelector<HTMLButtonElement>('[data-x="rename"]');
+    if (rn) rn.onclick = () => askName(t('rename.title'), nameOf(id), name => { col.rename(id, name); render(); });
+    const del = s.querySelector<HTMLButtonElement>('[data-x="delete"]');
+    if (del) del.onclick = () => {
+      if (!confirm(t('collection.deleteAsk', { name: nameOf(id) }))) return;
+      closeSheet();
+      if (id === currentId) switchTo(builtinId(c.recipe.scene));
+      if (settings.favourite === id) { settings.favourite = null; saveSettings(); }
+      col.remove(id);
+      journal.add('composition-delete', { id });
+      render();
+    };
+  });
+}
+
+// ---------- events (delegated) ----------
+root.addEventListener('click', e => {
+  const el = (e.target as Element).closest<HTMLElement>('[data-act]');
+  if (!el || (el as HTMLButtonElement).disabled || !col) return;
+  const d = el.dataset;
+  switch (d.act) {
+    case 'go': go(d.to as Screen); break;
+    case 'pick': galleryPick = d.id!; render(); break;
+    case 'open': switchTo(galleryPick); screen = 'player'; render(); break;
+    case 'quick': {
+      const c = col.create(t('gallery.quick'), quickExample());
+      switchTo(c.id); screen = 'player'; render(); break;
+    }
+    case 'favplay': if (settings.favourite) { screen = 'player'; switchTo(settings.favourite, true); } break;
+    case 'play': void session.toggle(); break;
+    case 'stop': session.stop(); break;
+    case 'extend': session.extend(); break;
+    case 'prev': switchTo(neighbour(-1)); break;
+    case 'next': switchTo(neighbour(1)); break;
+    case 'toggle': toggleLayer(d.src as SourceId); render(); break;
+    case 'select': settings.selected = d.src as SourceId; saveSettings(); render(); break;
+    case 'lib': libraryTap(d.src as SourceId); render(); break;
+    case 'cat': category = d.cat as Category | 'all'; render(); break;
+    case 'undo': if (col.undo(currentId)) apply(); render(); break;
+    case 'redo': if (col.redo(currentId)) apply(); render(); break;
+    case 'save': col.save(currentId); journal.add('save', { id: currentId }); notice(t('notice.saved')); render(); break;
+    case 'saveNew':
+      askName(t('save.title'), t('save.default', { scene: nameOf(currentId) }), name => {
+        const c = col.saveAsNew(currentId, name);
+        journal.add('save-new', { from: currentId, id: c.id });
+        switchTo(c.id);
+        notice(t('notice.savedNew', { name }));
+      });
+      break;
+    case 'revert': col.revert(currentId); apply(); journal.add('revert', { id: currentId }); notice(t('notice.reverted')); render(); break;
+    case 'minutes': edit(r => {
+      r.timer.minutes = Number(d.n);
+      if (typeof r.timer.fade === 'number' && r.timer.fade >= r.timer.minutes * 60) r.timer.fade = 'auto';
+    }); render(); break;
+    case 'fadeType': edit(r => { r.timer.fadeType = d.type as Recipe['timer']['fadeType']; }); render(); break;
+    case 'ctab': collectionTab = d.tab as 'mine' | 'catalog'; render(); break;
+    case 'openc': switchTo(d.id!); screen = 'player'; render(); break;
+    case 'more': moreSheet(d.id!); break;
+    case 'lang': {
+      settings.language = d.lang as AppSettings['language'];
+      saveSettings();
+      setLang(settings.language === 'auto' ? detectLang(navigator.languages?.length ? navigator.languages : [navigator.language]) : settings.language);
+      journal.add('language', { choice: settings.language, lang: lang() });
+      render();
+      break;
+    }
+    case 'balance': settings.balance = !settings.balance; saveSettings(); apply(); render(); break;
+    case 'mode':
+      if (session.active || settings.outputMode === d.mode) break;
+      settings.outputMode = d.mode as OutputMode;
+      saveSettings();
+      journal.add('output-mode', { mode: settings.outputMode });
+      void col.flush().then(() => location.reload());
+      break;
+    case 'share': void shareJournal(); break;
+    case 'download': downloadJournal(); break;
+    case 'send': void sendJournal(); break;
+    case 'copy': void navigator.clipboard.writeText(journal.text()).then(() => notice(t('notice.copied')), () => notice(t('notice.copyFail'), 'warn')); break;
+    case 'clear':
+      if (!confirm(t('settings.clearAsk'))) break;
+      journal.clear();
+      journal.add('journal-cleared', { build: BUILD });
+      render();
+      break;
+  }
 });
-let prevState = session.state;
 
-setupOffline(journal, {
-  onState(state, detail) { offline = state; offlineDetail = detail ?? ''; renderBadge(); if (tab === 'check') renderPanel(); },
-  onUpdateReady(apply) {
-    applyUpdate = apply;
-    notice('Доступна новая сборка. Обновление применяется только без звука.', '', ['Обновить', () => {
-      if (session.active) notice('Сначала заверши сеанс.', 'warn'); else applyUpdate?.();
-    }]);
-  },
-}, () => !session.active);
+root.addEventListener('change', e => {
+  const el = e.target as HTMLSelectElement | HTMLInputElement;
+  if (el.id === 'attack') { edit(r => { r.timer.attack = Number(el.value); }); render(); }
+  if (el.id === 'fade') { edit(r => { r.timer.fade = el.value === 'auto' ? 'auto' : Number(el.value) * 60; }); render(); }
+  if (el.matches('input[type=range]')) {
+    dragging = false;
+    if (el.id === 'master') saveSettings();
+    if (el.dataset.level) journal.add('level', { source: el.dataset.level, level: Number(el.value) });
+    render();
+  }
+});
 
-function renderBadge(): void {
-  const b = $('#offline');
-  b.textContent = offline === 'ready' ? 'Офлайн готов' : offline === 'dev' ? 'dev' : offline === 'checking' ? 'Офлайн…' : 'Без офлайна';
-  b.className = 'chip ' + (offline === 'ready' ? 'ok' : offline === 'checking' || offline === 'dev' ? '' : 'warn');
+// A drag is one undo step (R38): mark on press, unrecorded moves after.
+root.addEventListener('pointerdown', e => {
+  const el = e.target as HTMLElement;
+  if (el.matches('input[data-level]')) { dragging = true; col.mark(currentId); }
+  const cmp = el.closest<HTMLElement>('#compare');
+  if (cmp) {
+    e.preventDefault();
+    try { cmp.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    startCompare();
+  }
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+  root.addEventListener(type, e => { if ((e.target as Element).closest?.('#compare')) stopCompare(); }, true);
+}
+root.addEventListener('keydown', e => {
+  const el = e.target as HTMLElement;
+  if (el.id === 'compare' && (e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); startCompare(); }
+  if (el.matches('input[data-level]') && !e.repeat && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) col.mark(currentId);
+});
+root.addEventListener('keyup', e => { if ((e.target as HTMLElement).id === 'compare') stopCompare(); });
+root.addEventListener('contextmenu', e => { if ((e.target as Element).closest('#compare')) e.preventDefault(); });
+
+root.addEventListener('input', e => {
+  const el = e.target as HTMLInputElement;
+  if (el.id === 'master') {
+    settings.master = el.valueAsNumber;
+    root.querySelector('#masterOut')!.textContent = settings.master + '%';
+    el.setAttribute('aria-valuetext', settings.master + '%');
+    apply();
+    return;
+  }
+  const src = el.dataset.level as SourceId | undefined;
+  if (!src) return;
+  const v = el.valueAsNumber;
+  edit(r => {
+    const l = r.layers.find(x => x.source === src);
+    if (l) { l.level = v; if (v > 0) l.on = true; }
+  }, false);
+  const pct = root.querySelector('#pct-' + src);
+  if (pct) pct.textContent = v + '%';
+  el.setAttribute('aria-valuetext', v + '%');
+});
+
+// Swipe the scene on the player (R05).
+let swipe: { x: number; y: number } | null = null;
+root.addEventListener('pointerdown', e => {
+  if (screen === 'player' && (e.target as Element).closest('#hero') && !(e.target as Element).closest('button')) swipe = { x: e.clientX, y: e.clientY };
+});
+root.addEventListener('pointerup', e => {
+  if (!swipe) return;
+  const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+  swipe = null;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) switchTo(neighbour(dx < 0 ? 1 : -1));
+});
+
+// ---------- journal export ----------
+const exportText = () => journal.export({ build: BUILD, device: deviceFacts(), engine: engine.info(), offline, speed, lang: lang(), storage: col?.storage });
+const fileName = () => 'tapalog-relax-journal-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '.json';
+
+async function shareJournal(): Promise<void> {
+  const file = new File([exportText()], fileName(), { type: 'application/json' });
+  try {
+    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: 'Tapalog Relax journal' });
+    else await navigator.share({ title: 'Tapalog Relax journal', text: journal.text() });
+  } catch (e) { if ((e as Error).name !== 'AbortError') notice(t('notice.shareFail', { e: (e as Error).message }), 'warn'); }
+}
+
+function downloadJournal(): void {
+  const a = h('a', { href: URL.createObjectURL(new Blob([exportText()], { type: 'application/json' })), download: fileName() }) as HTMLAnchorElement;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+async function sendJournal(): Promise<void> {
+  try {
+    const r = await fetch('./api/journal', { method: 'POST', headers: { 'content-type': 'application/json' }, body: exportText() });
+    if (r.ok) notice(t('notice.journalSent', { file: await r.text() }));
+    else notice(t('notice.journalFail'), 'warn');
+  } catch { notice(t('notice.journalFail'), 'warn'); }
 }
 
 // The local test server (scripts/serve-iphone.mjs) accepts journal uploads.
-fetch('./api/ping', { cache: 'no-store' }).then(r => r.ok && r.headers.get('x-tapalog') === 'p1').then(ok => {
-  pcAvailable = !!ok;
-  if (tab === 'check') renderPanel();
-}).catch(() => {});
+// Checked at start, when the network returns and when the app is shown again.
+function checkPc(): void {
+  fetch('./api/ping', { cache: 'no-store' }).then(r => r.ok && r.headers.get('x-tapalog') === 'p1').then(ok => {
+    if (pcAvailable !== !!ok) { pcAvailable = !!ok; if (screen === 'settings') render(); }
+  }).catch(() => { if (pcAvailable) { pcAvailable = false; if (screen === 'settings') render(); } });
+}
 
-renderBadge();
-renderPanel();
-renderStatus();
+void boot().then(() => col.onChange(() => { if (!dragging) render(); })).catch(error => {
+  journal.add('boot-error', { message: String(error) });
+  root.textContent = 'Tapalog Relax: ' + String(error);
+});

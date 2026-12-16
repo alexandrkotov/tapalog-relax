@@ -46,72 +46,142 @@ async function waitFor(page, ev, timeout = 30000) {
 async function run(name, mode) {
   const launch = name === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {};
   const browser = await engines[name].launch(launch);
-  const context = await browser.newContext();
+  const context = await browser.newContext({ locale: 'ru-RU' });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   const label = name + '/' + mode;
   const step = (s, ok, info = '') => { results.push({ label, s, ok, info }); console.log((ok ? 'ok  ' : 'FAIL') + ' ' + label + ' · ' + s + (info ? ' · ' + info : '')); };
+  const text = async sel => (await page.textContent(sel))?.trim() ?? '';
+  // The accelerated-mode warning stays until hidden; hide it like a user would.
+  const hideNotices = async () => { for (const b of await page.$$('#toasts .toast button:last-child')) await b.click(); };
+  const go = async to => { await hideNotices(); await page.click(`[data-act="go"][data-to="${to}"]`); await page.waitForSelector(`.view[data-screen="${to}"]`); };
+  const stateIs = prefix => page.waitForFunction(p => document.querySelector('#state')?.textContent.startsWith(p), prefix, { timeout: 30000 });
   try {
     await page.goto(base + '?speed=120');
-    await page.evaluate(m => {
-      localStorage.clear();
-      localStorage.setItem('tr.settings.v1', JSON.stringify({ outputMode: m, minutes: 5 }));
-    }, mode);
-    await page.reload();
-    step('page loads, build shown', (await page.textContent('#build2')).startsWith('P1-'));
-    await page.waitForFunction(() => document.querySelector('#offline')?.textContent === 'Офлайн готов', null, { timeout: 30000 });
-    step('offline cache complete', true);
-    step('default mix forest 100 / rain 50', (await page.textContent('#sub')) === 'Лес 100% · Дождь 50%');
+    await page.waitForSelector('.view[data-screen="gallery"]');
+    step('first run opens the scene gallery in the device language', (await text('h1')) === 'Где отдохнём?' && await page.evaluate(() => document.documentElement.lang) === 'ru');
+    step('six scenes, no sound before Play', (await page.$$('.tile')).length === 6 && !(await journal(page)).some(e => e.ev === 'start'));
 
+    if (mode === 'stream') {
+      await page.click('[data-act="open"]');
+      await go('settings');
+      await page.click('details summary');
+      await page.click('[data-act="mode"][data-mode="stream"]');
+      await page.waitForLoadState('load');
+      await page.waitForSelector('.view[data-screen="player"]');
+      await go('gallery');
+    }
+    await page.click('[data-act="pick"][data-id="scene:cabin"]');
+    await page.click('[data-act="open"]');
+    await page.waitForSelector('.view[data-screen="player"]');
+    step('cabin scene: fire and rain', (await text('.layers')) === 'Огонь · Дождь', await text('.layers'));
+    await page.waitForFunction(() => document.documentElement.dataset.offline === 'ready', null, { timeout: 30000 });
+    step('offline set complete', true);
+    if (mode === 'direct') {
+      // T10: the browser dropped a file; the app says so and restores it.
+      const gone = await page.evaluate(async () => {
+        for (const key of await caches.keys()) {
+          const c = await caches.open(key);
+          const hit = (await c.keys()).find(r => r.url.endsWith('.wav'));
+          if (hit) { await c.delete(hit); return hit.url.split('/').pop(); }
+        }
+        return '';
+      });
+      await page.reload();
+      await page.waitForFunction(() => document.documentElement.dataset.offline === 'incomplete', null, { timeout: 30000 });
+      const warn = await page.textContent('#toasts');
+      await page.click('#toasts button:has-text("Восстановить")');
+      await page.waitForFunction(() => document.documentElement.dataset.offline === 'ready', null, { timeout: 30000 });
+      step('missing offline file reported and restored', !!gone && warn.includes(gone), gone);
+    }
+
+    await go('timer');
+    await page.click('[data-act="minutes"][data-n="5"]');
+    await page.click('.view [data-act="go"][data-to="player"].mint');
+    await hideNotices();
     await page.click('#play');
     const start = await waitFor(page, 'start');
-    step('start', start.data.minutes === 5, JSON.stringify(start.data.mix));
+    step('start with the scene mix', start.data.minutes === 5 && start.data.mix.fire === 0.5 && start.data.mix.rain === 0.5, JSON.stringify(start.data.mix));
     const ready = await waitFor(page, 'worklet-ready');
-    step('worklet running', true, 'context ' + ready.data.sampleRate + ' Hz');
-    await page.waitForFunction(() => document.querySelector('#state')?.textContent.startsWith('Сейчас играет'));
+    step('worklet running', true, 'context ' + ready.data.sampleRate + ' Hz' + (mode === 'stream' ? ' · stream' : ''));
+    await stateIs('Сейчас играет');
 
-    // Live change does not restart the timer.
-    await page.click('[data-select="rain"]');
+    // Mixer: a live change keeps the timer, compare plays the original while held.
+    await go('mixer');
+    await page.click('[data-act="select"][data-src="rain"]');
     await page.fill('[data-level="rain"]', '20');
     await page.dispatchEvent('[data-level="rain"]', 'change');
+    step('level change makes a draft', await page.isVisible('.draft-row') && (await text('#pct-rain')) === '20%');
+    const box = await page.locator('#compare').boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await waitFor(page, 'compare');
+    const holding = await text('#compare');
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    const compares = (await journal(page)).filter(e => e.ev === 'compare').map(e => e.data.on);
+    step('hold to compare with the original', holding === 'Звучит оригинал' && compares.join() === 'true,false', compares.join());
+    await page.click('[data-act="undo"]');
+    step('undo restores the level', (await text('#pct-rain')) === '50%');
+    await page.click('[data-act="redo"]');
+    await page.click('[data-act="saveNew"]');
+    await page.fill('#nameInput', 'Мой вечер');
+    await page.click('#nameOk');
+    await waitFor(page, 'save-new');
+    step('save as new', (await text('.bar h2')) === 'Мой вечер');
+    await go('player');
+
+    // Scene change while playing: glide, same session.
+    await page.click('[data-act="next"]');
+    await waitFor(page, 'composition');
+    const titleAfter = await text('.hero .title');
+    step('next scene glides without a new start', (await journal(page)).filter(e => e.ev === 'start').length === 1, titleAfter);
+
     await page.click('#play'); // pause
     await waitFor(page, 'pause');
-    await page.waitForTimeout(500); // frozen status arrives from the audio thread
-    const t1 = await page.textContent('#time');
+    await page.waitForTimeout(500);
+    const t1 = await text('#time');
     await page.waitForTimeout(1200);
-    const t2 = await page.textContent('#time');
-    step('pause freezes the countdown', t1 === t2, t1);
-    await page.click('#play'); // resume
+    step('pause freezes the countdown', t1 === await text('#time'), t1);
+    await page.click('#play');
     await waitFor(page, 'resume');
     await page.click('#extend');
     const ext = await waitFor(page, 'extend');
     step('+15 min applied by the audio thread', ext.data.end === 1200, 'end ' + ext.data.end + ' s');
-
     const end = await waitFor(page, 'end', 40000);
     step('timer ends the session', end.data.reason === 'timer', 't=' + end.data.t + ' peak=' + end.data.peak);
     step('audio was rendered (non-silent peak)', end.data.peak > 0.01 && end.data.peak < 1);
-    await page.waitForFunction(() => document.querySelector('#state')?.textContent.startsWith('Сеанс завершён'));
+    await stateIs('Сеанс завершён');
     const ticks = (await journal(page)).filter(e => e.ev === 'tick').length;
     step('minute ticks logged from the audio thread', ticks >= 18, ticks + ' ticks');
 
     await context.setOffline(true);
     await page.reload();
-    await page.waitForSelector('#play');
-    step('reload offline from the service worker', (await page.textContent('#state')).startsWith('Готово к запуску'));
-    step('no autoplay after reload', !(await journal(page)).slice(-5).some(e => e.ev === 'start'));
+    await page.waitForSelector('.view[data-screen="player"]');
+    step('reload offline restores the last composition', (await text('.hero .title')) === titleAfter, await text('.hero .title'));
+    step('no autoplay after reload', (await text('#state')).startsWith('Выбранная сцена') && !(await journal(page)).slice(-5).some(e => e.ev === 'start'));
+    await go('collection');
+    step('saved composition kept', (await page.$$eval('.tile-name', n => n.map(x => x.textContent.trim()))).includes('Мой вечер'));
+    await go('player');
     await page.click('#play');
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('tr.journal.v1') || '[]').filter(e => e.ev === 'start').length === 2, null, { timeout: 20000 });
     await page.waitForTimeout(1500);
     const j = await journal(page);
     const second = j.map(e => e.ev).lastIndexOf('start');
     const lastTick = j.slice(second).filter(e => e.ev === 'tick').length;
-    step('plays offline (worklet + forest from cache)', !j.some(e => e.ev === 'engine-error' || e.ev === 'error') && lastTick > 0, lastTick + ' ticks');
+    step('plays offline from the cache', !j.some(e => e.ev === 'engine-error' || e.ev === 'error') && lastTick > 0, lastTick + ' ticks');
     await page.click('#stop');
     await waitFor(page, 'stop');
+
+    await go('settings');
+    await page.click('[data-act="lang"][data-lang="uk"]');
+    const uk = await text('.bar h2');
+    await page.click('[data-act="lang"][data-lang="en"]');
+    step('language switch uk / en', uk === 'Налаштування' && (await text('.bar h2')) === 'Settings' && (await page.textContent('.view')).includes('P2-'));
     step('no page errors', errors.length === 0, errors.join(' | '));
   } catch (error) {
-    step('exception', false, String(error).split('\n')[0]);
+    step('exception', false, String(error).split('\n').slice(0, 6).join(' / '));
   } finally {
     await browser.close();
   }

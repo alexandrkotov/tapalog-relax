@@ -153,10 +153,11 @@ export class AudioEngine {
     node?.port.postMessage(message, transfer);
   }
 
-  start(runId: number, plan: Plan, mix: MixLevels, master: number, speed = 1): void {
-    this.post({ type: 'start', runId, plan, mix, master, speed });
+  start(runId: number, plan: Plan, mix: MixLevels, master: number, speed = 1, balance = true): void {
+    this.post({ type: 'start', runId, plan, mix, master, speed, balance });
   }
-  setMix(mix: MixLevels): void { this.post({ type: 'mix', mix }); }
+  setMix(mix: MixLevels, glide = 0): void { this.post({ type: 'mix', mix, glide }); }
+  setBalance(on: boolean): void { this.post({ type: 'balance', on }); }
   setMaster(master: number): void { this.post({ type: 'master', master }); }
   pause(): void { this.post({ type: 'pause' }); }
   resume(): void { this.post({ type: 'resume' }); }

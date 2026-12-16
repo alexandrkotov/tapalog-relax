@@ -27,6 +27,13 @@ export function deviceFacts(): Record<string, unknown> {
   };
 }
 
+/** Lock-screen title: the composition and its sounds. */
+export function setNowPlaying(title: string, artist: string): void {
+  try {
+    if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album: 'Tapalog Relax' });
+  } catch { /* not supported */ }
+}
+
 export function watchPlatform(journal: Journal, session: Session): void {
   const log = (ev: string, data?: Record<string, unknown>) => journal.add(ev, { ...data, session: session.state });
 
@@ -72,9 +79,6 @@ export function watchPlatform(journal: Journal, session: Session): void {
     }
     session.onChange(() => {
       ms.playbackState = session.state === 'playing' ? 'playing' : session.state === 'paused' || session.state === 'interrupted' ? 'paused' : 'none';
-      if (session.state === 'playing' && !ms.metadata) {
-        ms.metadata = new MediaMetadata({ title: 'Tapalog Relax', artist: 'Лес · Дождь · Прибой', album: 'Проверка P1' });
-      }
     });
   }
 }

@@ -1,19 +1,21 @@
 // Messages between the main thread (AudioEngine) and the audio thread (worklet).
 import type { Plan } from './envelope.ts';
+import { SOURCE_IDS, type SourceId } from './sources.ts';
 
-/** Effective channel levels 0…1 (a muted channel is sent as 0). */
-export interface MixLevels {
-  rain: number;
-  ocean: number;
-  forest: number;
+/** Effective channel levels 0…1 (a muted or absent channel is sent as 0). */
+export type MixLevels = Record<SourceId, number>;
+
+export function silentMix(): MixLevels {
+  return Object.fromEntries(SOURCE_IDS.map(id => [id, 0])) as MixLevels;
 }
 
 export type CoreState = 'idle' | 'playing' | 'pausing' | 'paused' | 'stopping' | 'ended';
 
 export type ToWorklet =
   | { type: 'forest'; pcm: Int16Array }
-  | { type: 'start'; runId: number; plan: Plan; mix: MixLevels; master: number; speed: number }
-  | { type: 'mix'; mix: MixLevels }
+  | { type: 'start'; runId: number; plan: Plan; mix: MixLevels; master: number; speed: number; balance: boolean }
+  | { type: 'mix'; mix: MixLevels; glide?: number }
+  | { type: 'balance'; on: boolean }
   | { type: 'master'; master: number }
   | { type: 'pause' }
   | { type: 'resume' }

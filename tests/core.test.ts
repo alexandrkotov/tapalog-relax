@@ -9,12 +9,15 @@ import { makePlan } from '../src/audio/envelope.ts';
 import { RATE, seeded } from '../src/audio/nature.ts';
 import type { MixLevels } from '../src/audio/protocol.ts';
 import { Resampler } from '../src/audio/resampler.ts';
-import { defaults, effectiveMix } from '../src/session/settings.ts';
+import { mixOf, type Recipe } from '../src/model/recipe.ts';
+import { defaultTimer } from '../src/model/recipe.ts';
 import { forest, p0, sec } from './helpers.ts';
+import { silentMix } from '../src/audio/protocol.ts';
+const mixOf3 = (forest: number, rain: number, ocean: number): MixLevels => ({ ...silentMix(), forest, rain, ocean });
 
 const loop = forest();
 const BLOCK = 128;
-const P1_START: MixLevels = { forest: 1, rain: 0.5, ocean: 0 };
+const P1_START: MixLevels = mixOf3(1, 0.5, 0);
 
 class Runner {
   readonly l = new Float32Array(BLOCK);
@@ -44,28 +47,27 @@ function engine(seed = 3): Runner {
 }
 
 describe('T03 · channels, mute and levels (R09–R12, R34)', () => {
-  test('P1 start mix is forest 100, rain 50, surf off', () => {
-    const s = defaults();
-    expect(effectiveMix(s)).toEqual(P1_START);
-    expect(s.channels.ocean.on).toBe(false);
+  test('P1 reference mix: forest 100, rain 50, surf muted', () => {
+    const r: Recipe = { scene: 'lake', timer: defaultTimer(), layers: [
+      { source: 'forest', level: 100, on: true }, { source: 'rain', level: 50, on: true }, { source: 'ocean', level: 40, on: false }] };
+    expect(mixOf(r)).toEqual(P1_START);
   });
   test('mute keeps the level and restores it (R10)', () => {
-    const s = defaults();
-    s.channels.rain.on = false;
-    expect(effectiveMix(s).rain).toBe(0);
-    expect(s.channels.rain.level).toBe(50);
-    s.channels.rain.on = true;
-    expect(effectiveMix(s).rain).toBe(0.5);
+    const r: Recipe = { scene: 'lake', timer: defaultTimer(), layers: [{ source: 'rain', level: 50, on: false }] };
+    expect(mixOf(r).rain).toBe(0);
+    expect(r.layers[0].level).toBe(50);
+    r.layers[0].on = true;
+    expect(mixOf(r).rain).toBe(0.5);
   });
   test('each channel is audible alone and silence at zero', () => {
-    for (const mix of [{ forest: 1, rain: 0, ocean: 0 }, { forest: 0, rain: 0.5, ocean: 0 }, { forest: 0, rain: 0, ocean: 0.6 }]) {
+    for (const mix of [mixOf3(1, 0, 0), mixOf3(0, 0.5, 0), mixOf3(0, 0, 0.6)]) {
       const e = engine();
       e.core.start(1, makePlan(120), mix, 1);
       e.run(12);
       expect(e.rms(5)).toBeGreaterThan(0.005);
     }
     const silent = engine();
-    silent.core.start(1, makePlan(120), { forest: 0, rain: 0, ocean: 0 }, 1);
+    silent.core.start(1, makePlan(120), mixOf3(0, 0, 0), 1);
     silent.run(15, l => { for (const x of l) expect(Math.abs(x)).toBe(0); });
   });
   test('rain 50 % against forest 100 %: same balance as the approved P0 (R12)', async () => {
@@ -87,12 +89,12 @@ describe('T03 · channels, mute and levels (R09–R12, R34)', () => {
       for (let i = window[0]; i < window[1]; i++) out.push(l[i], r[i]);
       return out;
     };
-    const ourDb = ratio(core(P1_START), core({ forest: 1, rain: 0, ocean: 0 }));
+    const ourDb = ratio(core(P1_START), core(mixOf3(1, 0, 0)));
     expect(Math.abs(ourDb - p0db)).toBeLessThan(0.1);
   });
   test('maximum levels never exceed the −1 dBFS ceiling', () => {
     const e = engine(11);
-    e.core.start(1, makePlan(300), { forest: 1, rain: 1, ocean: 1 }, 1);
+    e.core.start(1, makePlan(300), mixOf3(1, 1, 1), 1);
     let max = 0;
     e.run(90, (l, r) => { for (let i = 0; i < BLOCK; i++) max = Math.max(max, Math.abs(l[i]), Math.abs(r[i])); });
     expect(max).toBeLessThanOrEqual(PEAK_CEILING + 1e-7);
@@ -107,7 +109,7 @@ describe('T03 · channels, mute and levels (R09–R12, R34)', () => {
     e.run(2, watch);
     const normal = worst;
     worst = 0;
-    e.core.setMix({ forest: 0, rain: 1, ocean: 1 }); // abrupt UI jump
+    e.core.setMix(mixOf3(0, 1, 1)); // abrupt UI jump
     e.core.setMaster(0.2);
     e.run(2, watch);
     e.core.setMix(P1_START);
@@ -217,7 +219,7 @@ describe('T17 · memory and peaks over a full hour', () => {
     v8.setFlagsFromString('--expose_gc');
     const gc = vm.runInNewContext('gc') as () => void;
     const e = engine(23);
-    e.core.start(1, makePlan(3600), { forest: 1, rain: 0.5, ocean: 0.4 }, 1);
+    e.core.start(1, makePlan(3600), mixOf3(1, 0.5, 0.4), 1);
     const heap: number[] = [];
     let mark = 0;
     for (const minute of [5, 30, 60]) {

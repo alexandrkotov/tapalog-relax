@@ -1,8 +1,8 @@
 {
   "name": "Tapalog Relax",
-  "short_name": "Relax P1",
-  "description": "Звуки природы для сна · проверочная сборка P1",
-  "lang": "ru",
+  "short_name": "Relax",
+  "description": "Nature sounds for sleep · test build P2",
+  "lang": "en",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
