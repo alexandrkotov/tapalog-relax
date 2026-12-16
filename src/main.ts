@@ -287,7 +287,7 @@ function favChip(id: string): string {
 function playerHtml(): string {
   const r = current();
   const fav = settings.favourite && col.has(settings.favourite) && settings.favourite !== currentId ? settings.favourite : null;
-  return `<header class="top"><button class="icon round" data-act="go" data-to="collection" aria-label="${t('player.collection')}">${icon('heart')}</button>
+  return `<header class="top"><button class="icon round" data-act="go" data-to="collection" aria-label="${t('player.collection')}">${icon('stack')}</button>
      <small class="brand">TAPALOG RELAX</small>
      <button class="icon round gear" data-act="go" data-to="settings" aria-label="${t('player.settings')}">${icon('gear')}</button></header>
    <section class="hero" id="hero">
