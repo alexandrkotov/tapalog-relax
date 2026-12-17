@@ -8,11 +8,13 @@ import { builtinId, Collection } from './model/collection.ts';
 import { ATTACKS, audible, DURATIONS, mixOf, type Recipe } from './model/recipe.ts';
 import { IdbRepository, MemoryRepository, type Repository } from './model/repository.ts';
 import { quickExample } from './model/scenes.ts';
-import { cleanSettings, detectLang, LANGS, SETTINGS_META, type AppSettings } from './model/settings.ts';
+import { cleanSettings, CLOCK_COLORS, CLOCK_STEPS, clockPercent, detectLang, GESTURES, LANGS, NIGHT_AFTER, NIGHT_MODES, SETTINGS_META, type AppSettings, type Gesture, type NightAfter, type NightMode } from './model/settings.ts';
 import { Journal } from './platform/journal.ts';
 import { setupOffline, type BuildManifest, type OfflineControl, type OfflineState } from './platform/offline.ts';
 import { deviceFacts, setNowPlaying, standalone, watchPlatform } from './platform/platform.ts';
 import { planFor, Session, type SessionInput } from './session/session.ts';
+import { ScreenKeeper } from './platform/wakelock.ts';
+import { clockText, digitOpacity, NightClock } from './ui/night.ts';
 import { icon, sceneArt, sourceIcon } from './ui/art.ts';
 import { $, clock, escape, h } from './ui/dom.ts';
 import { DICTS, lang, sceneName, setLang, sourceName, sourceNote, t, type MessageKey } from './ui/i18n.ts';
@@ -47,6 +49,9 @@ let offlineControl: OfflineControl | null = null;
 let pcAvailable = false;
 let applyUpdate: (() => void) | null = null;
 let shownScene = '';
+let keeper: ScreenKeeper;
+let night: NightClock;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
 const current = (): Recipe => col.working(currentId);
 const nameOf = (id: string): string => {
@@ -55,7 +60,7 @@ const nameOf = (id: string): string => {
 };
 const input = (): SessionInput => {
   const r = comparing ? col.original(currentId) : current();
-  return { mix: mixOf(r), master: settings.master, timer: r.timer, balance: settings.balance };
+  return { mix: mixOf(r), master: settings.master, timer: r.timer, balance: settings.balance, autoResume: settings.resumeAfterCall };
 };
 const saveSettings = () => col.putMeta(SETTINGS_META, settings);
 const apply = (glide: boolean | number = 0) => session.mixChanged(glide);
@@ -103,6 +108,19 @@ async function boot(): Promise<void> {
   session = new Session(engine, journal, store, input, speed);
   engine.on(m => session.handle(m));
   watchPlatform(journal, session);
+  keeper = new ScreenKeeper(journal);
+  night = new NightClock({
+    session, journal, keeper,
+    settings: () => settings,
+    save: saveSettings,
+    masterChanged: () => apply(),
+    sceneArt: () => sceneArt(current().scene),
+    closed: () => {
+      if (night.preview) { screen = 'settings'; }
+      render();
+      armIdle();
+    },
+  });
 
   if (col.has(settings.current)) currentId = settings.current!;
   galleryPick = currentId;
@@ -155,7 +173,29 @@ async function boot(): Promise<void> {
   });
   addEventListener('pagehide', () => { void col.flush(); });
   addEventListener('blur', () => { if (comparing) stopCompare(); });
+  // R29: the night clock comes after 30 s without a touch during a session.
+  for (const ev of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(ev, armIdle, { capture: true, passive: true });
+  let idleState = session.state;
+  session.onChange(() => { if (session.state !== idleState) { idleState = session.state; armIdle(); } });
   render();
+  armIdle();
+}
+
+function armIdle(): void {
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = null;
+  if (!col || night.open || settings.night.mode === 'autolock' || !session.active) return;
+  // The accelerated test scale shortens the wait too (?speed=).
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (night.open || screen !== 'player' || !session.active || settings.night.mode === 'autolock' || document.querySelector('.sheet')) return;
+    night.show('idle');
+  }, Math.max(500, 30000 / speed));
+}
+
+/** R33: a short tap feel where the platform has it; never with the night clock. */
+function buzz(): void {
+  if (settings.haptics && !night?.open && 'vibrate' in navigator) navigator.vibrate(10);
 }
 
 // ---------- navigation and composition switching ----------
@@ -256,6 +296,7 @@ function render(): void {
   v.className = 'view ' + (screen === 'player' ? 'clear' : 'dim');
   v.innerHTML = view;
   v.scrollTop = keep;
+  if (screen === 'settings') paintPreview();
   live();
   setNowPlaying(nameOf(currentId), layersText(recipe) || 'Tapalog Relax');
 }
@@ -425,15 +466,23 @@ function settingsHtml(): string {
   ];
   const i = engine.info();
   const entries = journal.all().slice(-60).reverse();
+  const tog = (act: string, on: boolean, label: string, extra = '') =>
+    `<div class="line">${label}<button class="tog ${on ? 'on' : ''}" data-act="${act}" ${extra} role="switch" aria-checked="${on}" aria-label="${escape(label)}"></button></div>`;
   return head(t('settings.title')) +
-    `<h3>${t('settings.language')}</h3><div class="glass langs">${(['auto', ...LANGS] as const).map(l =>
-      `<button data-act="lang" data-lang="${l}" aria-pressed="${settings.language === l}">${l === 'auto' ? t('lang.auto') : DICTS[l].langName}</button>`).join('')}</div>
+    `<h3>${t('settings.night')}</h3>${nightSettingsHtml()}
     <h3>${t('settings.sound')}</h3><div class="glass">
-     <div class="line">${t('settings.balance')}<button class="tog ${settings.balance ? 'on' : ''}" data-act="balance" role="switch" aria-checked="${settings.balance}" aria-label="${t('settings.balance')}"></button></div>
-     <p class="mini">${t('settings.balanceHint')}</p></div>
-    <h3>${t('settings.app')}</h3><div class="glass"><dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${escape(v)}</dd>`).join('')}</dl>
+     ${tog('balance', settings.balance, t('settings.balance'))}
+     <p class="mini">${t('settings.balanceHint')}</p>
+     ${tog('resumeCall', settings.resumeAfterCall, t('settings.resumeAfterCall'))}
+     <p class="mini">${t('settings.resumeAfterCallHint')}</p></div>
+    <h3>${t('settings.app')}</h3>
+    <div class="glass"><p class="mini">${t('settings.language')}</p><div class="langs">${(['auto', ...LANGS] as const).map(l =>
+      `<button data-act="lang" data-lang="${l}" aria-pressed="${settings.language === l}">${l === 'auto' ? t('lang.auto') : DICTS[l].langName}</button>`).join('')}</div></div>
+    ${'vibrate' in navigator ? `<div class="glass">${tog('haptics', settings.haptics, t('settings.haptics'))}<p class="mini">${t('settings.hapticsHint')}</p></div>` : ''}
+    <div class="glass"><dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${escape(v)}</dd>`).join('')}</dl>
      ${standalone() ? '' : `<p class="mini">${t('settings.install')}</p>`}<p class="mini">${t('settings.privacy')}</p></div>
-    <details class="glass"><summary>${t('settings.check')}</summary>
+    <details class="glass"><summary>${t('settings.beta')}</summary><ul class="mini beta">${(['beta.1', 'beta.2', 'beta.3', 'beta.4', 'beta.5'] as const).map(k => `<li>${t(k)}</li>`).join('')}</ul></details>
+    <details class="glass" id="check"><summary>${t('settings.check')}</summary>
      <dl class="facts"><dt>${t('settings.output')}</dt><dd>${i.outputMode === 'direct' ? t('settings.outputA') : t('settings.outputB')}</dd>
       <dt>AudioContext</dt><dd>${escape(i.contextState)}${i.sampleRate ? ' · ' + i.sampleRate + ' Hz' : ''}</dd><dt>iOS audioSession</dt><dd>${escape(i.audioSession)}</dd></dl>
      <div class="seg">${(['direct', 'stream'] as OutputMode[]).map(m =>
@@ -448,6 +497,53 @@ function settingsHtml(): string {
      <pre class="log">${escape(entries.map(e => line(e.ts, e.ev, e.data)).join('\n'))}</pre>
     </details>
     <p class="mini center">${t('settings.build', { b: BUILD })}</p>`;
+}
+
+// R29–R31, R50: three cards with previews; the clock settings only when a clock is chosen.
+function nightSettingsHtml(): string {
+  const n = settings.night;
+  const cards = NIGHT_MODES.map(m => `<button class="ncard ${m}" data-act="nightMode" data-mode="${m}" aria-pressed="${n.mode === m}">
+      <i>${m === 'autolock' ? icon('moon') : m === 'scene' ? sceneArt(current().scene, 'thumb') + '<b>21:17</b>' : '<b>21:17</b>'}</i>${t(('night.mode.' + m) as MessageKey)}</button>`).join('');
+  const desc = `<p class="mini">${t(('night.desc.' + n.mode) as MessageKey)}</p>`;
+  if (n.mode === 'autolock') return `<div class="ncards">${cards}</div>${desc}`;
+  const pct = clockPercent(n.level);
+  return `<div class="ncards">${cards}</div>${desc}
+    <div class="glass">
+     <button class="nightface" data-act="nightPreview" aria-label="${t('night.preview')}">
+      ${n.mode === 'scene' ? `<span class="nf-bg">${sceneArt(current().scene, 'thumb')}</span>` : ''}
+      <span class="nf-digits">${clockText(new Date(), lang())}</span></button>
+     <p class="mini center">${t('night.preview')}</p>
+     <div class="line">${t('night.color')}<span class="swatches">${CLOCK_COLORS.map((c, i) =>
+      `<button class="swatch" data-act="nightColor" data-n="${i}" style="background:${c}" aria-pressed="${n.color === i}" aria-label="${t(('night.color.' + i) as MessageKey)}"></button>`).join('')}</span></div>
+     <div class="line">${t('night.level')}<output id="nightLevelOut">${pct}%</output></div>
+     <input type="range" id="nightLevel" min="0" max="${CLOCK_STEPS - 1}" step="1" value="${n.level}" aria-label="${t('night.level')}" aria-valuetext="${pct}%">
+     <div class="between mini"><span>0%</span><span>10%</span><span>100%</span></div>
+     ${n.mode === 'scene' ? `<div class="line">${t('night.bg')}<output id="nightBgOut">${n.bg}%</output></div>
+     <input type="range" id="nightBg" min="0" max="100" step="1" value="${n.bg}" aria-label="${t('night.bg')}" aria-valuetext="${n.bg}%">` : ''}
+     <label class="field">${t('night.after')}<select id="nightAfter">${NIGHT_AFTER.map(a =>
+      `<option value="${a}" ${n.after === a ? 'selected' : ''}>${t(('night.after.' + a) as MessageKey)}</option>`).join('')}</select></label>
+     ${n.after === 'auto' ? `<p class="mini">${t('night.afterHint')}</p>` : ''}
+     ${ScreenKeeper.supported ? '' : `<p class="mini">${t('night.noWakeLock')}</p>`}
+    </div>
+    <div class="glass"><p class="mini">${t('night.gestures')}</p>
+     ${GESTURES.map(g => `<div class="line">${t(('night.gesture.' + g) as MessageKey)}<button class="tog ${n.gestures[g] ? 'on' : ''}" data-act="gesture" data-g="${g}" role="switch" aria-checked="${n.gestures[g]}" aria-label="${t(('night.gesture.' + g) as MessageKey)}"></button></div>`).join('')}
+     <p class="mini">${t('night.gesturesHint')}</p>
+     <button class="wide" data-act="nightGuide">${t('night.showGuide')}</button></div>`;
+}
+
+/** Live preview while a slider moves (no re-render under the finger). */
+function paintPreview(): void {
+  const n = settings.night, pct = clockPercent(n.level);
+  const d = root.querySelector<HTMLElement>('.nf-digits');
+  if (d) { d.style.color = CLOCK_COLORS[n.color]; d.style.opacity = String(digitOpacity(pct)); }
+  const bg = root.querySelector<HTMLElement>('.nf-bg');
+  if (bg) bg.style.opacity = String(n.bg / 100);
+  const lo = root.querySelector('#nightLevelOut'), bo = root.querySelector('#nightBgOut');
+  if (lo) lo.textContent = pct + '%';
+  if (bo) bo.textContent = n.bg + '%';
+  root.querySelector('#nightLevel')?.setAttribute('aria-valuetext', pct + '%');
+  root.querySelector('#nightBg')?.setAttribute('aria-valuetext', n.bg + '%');
+  if (night?.open) night.paint();
 }
 
 // Unit in the reader's language: МБ in ru and uk, MB in en and es.
@@ -620,8 +716,8 @@ root.addEventListener('click', e => {
       switchTo(c.id); screen = 'player'; render(); break;
     }
     case 'favplay': if (settings.favourite) { screen = 'player'; switchTo(settings.favourite, true); } break;
-    case 'play': void session.toggle(); break;
-    case 'stop': session.stop(); break;
+    case 'play': buzz(); void session.toggle(); break;
+    case 'stop': buzz(); session.stop(); break;
     case 'extend': session.extend(); break;
     case 'prev': switchTo(neighbour(-1)); break;
     case 'next': switchTo(neighbour(1)); break;
@@ -657,6 +753,21 @@ root.addEventListener('click', e => {
       render();
       break;
     }
+    case 'nightMode':
+      settings.night.mode = d.mode as NightMode; saveSettings();
+      journal.add('night-mode', { mode: settings.night.mode }); render(); armIdle(); break;
+    case 'nightColor': settings.night.color = Number(d.n); saveSettings(); render(); break;
+    case 'nightPreview': night.show('preview'); break;
+    case 'nightGuide': night.showGuide(); break;
+    case 'gesture': {
+      const g = d.g as Gesture;
+      settings.night.gestures[g] = !settings.night.gestures[g]; saveSettings();
+      journal.add('night-gestures', { ...settings.night.gestures }); render(); break;
+    }
+    case 'resumeCall':
+      settings.resumeAfterCall = !settings.resumeAfterCall; saveSettings();
+      journal.add('resume-after-call', { on: settings.resumeAfterCall }); render(); break;
+    case 'haptics': settings.haptics = !settings.haptics; saveSettings(); render(); break;
     case 'balance': settings.balance = !settings.balance; saveSettings(); apply(); journal.add('balance', { on: settings.balance, session: session.state }); render(); break;
     case 'mode':
       if (session.active || settings.outputMode === d.mode) break;
@@ -680,6 +791,8 @@ root.addEventListener('click', e => {
 
 root.addEventListener('change', e => {
   const el = e.target as HTMLSelectElement | HTMLInputElement;
+  if (el.id === 'nightAfter') { settings.night.after = el.value as NightAfter; saveSettings(); journal.add('night-after', { after: settings.night.after }); render(); return; }
+  if (el.id === 'nightLevel' || el.id === 'nightBg') { saveSettings(); return; }
   if (el.id === 'attack') { edit(r => { r.timer.attack = Number(el.value); }); render(); }
   if (el.id === 'fade') { edit(r => { r.timer.fade = el.value === 'auto' ? 'auto' : Number(el.value) * 60; }); render(); }
   if (el.matches('input[type=range]')) {
@@ -714,6 +827,11 @@ root.addEventListener('contextmenu', e => { if ((e.target as Element).closest('#
 
 root.addEventListener('input', e => {
   const el = e.target as HTMLInputElement;
+  if (el.id === 'nightLevel' || el.id === 'nightBg') {
+    if (el.id === 'nightLevel') settings.night.level = el.valueAsNumber; else settings.night.bg = el.valueAsNumber;
+    paintPreview();
+    return;
+  }
   if (el.id === 'master') {
     settings.master = el.valueAsNumber;
     root.querySelector('#masterOut')!.textContent = settings.master + '%';

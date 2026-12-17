@@ -47,6 +47,8 @@ export class EngineCore {
   private master = 1;
   private gatePos = 0;
   private gateDir = 0;
+  /** Length of the current gate move: 0.4 s, or longer on request (R22, R50). */
+  private gateSeconds = GATE_SECONDS;
   private limiter = 1;
   private peak = 0;
   private limited = 0;
@@ -115,20 +117,25 @@ export class EngineCore {
     if (this.state === 'playing') {
       this.state = 'pausing';
       this.gateDir = -1;
+      this.gateSeconds = GATE_SECONDS;
     }
   }
 
-  resume(): void {
+  /** fade: seconds to come back; 5 s after a call (R22). */
+  resume(fade = GATE_SECONDS): void {
     if (this.state === 'pausing' || this.state === 'paused') {
       this.state = 'playing';
       this.gateDir = 1;
+      this.gateSeconds = Math.max(GATE_SECONDS, fade);
     }
   }
 
-  stop(): void {
+  /** fade: seconds to silence; longer for the hold gesture (R50). */
+  stop(fade = GATE_SECONDS): void {
     if (this.state === 'playing' || this.state === 'pausing') {
       this.state = 'stopping';
       this.gateDir = -1;
+      this.gateSeconds = Math.max(GATE_SECONDS, fade);
     } else if (this.state === 'paused') {
       this.state = 'idle';
       this.events.push({ type: 'stopped', status: this.status() });
@@ -178,7 +185,7 @@ export class EngineCore {
   /** Render n frames at the internal rate into left/right from offset. */
   render(left: Float32Array, right: Float32Array, n: number, offset = 0): void {
     const nature = this.nature;
-    const gateStep = 1 / (GATE_SECONDS * RATE);
+    const gateStep = 1 / (this.gateSeconds * RATE);
     const frameTime = this.speed / RATE;
     for (let k = 0; k < n; k++) {
       const j = offset + k;

@@ -15,13 +15,25 @@ export interface SessionInput {
   master: number;
   timer: TimerConfig;
   balance: boolean;
+  /** R22: may come back by itself after a call. */
+  autoResume?: boolean;
 }
+
+/** R49, 03-Architecture §04: night repeat — 30 min, 30 s in, half the normal master. */
+export const NIGHT_MINUTES = 30;
+export const NIGHT_ATTACK = 30;
+export const NIGHT_MASTER_SCALE = 0.5;
+/** R22: return after a call over 5 s. R50: the hold gesture ends over 3 s. */
+export const CALL_RESUME_FADE = 5;
+export const HOLD_STOP_FADE = 3;
 
 const audibleMix = (mix: MixLevels) => Object.values(mix).some(v => v > 0);
 
 export type SessionState = 'ready' | 'preparing' | 'playing' | 'paused' | 'interrupted' | 'ended' | 'error';
 export type PauseReason = 'user' | 'system' | 'media' | 'other-instance' | 'remote';
 export type EndReason = 'timer' | 'user' | 'error';
+/** What interrupted the sound: a call comes back by itself (R22), the output never does (R23). */
+export type InterruptKind = 'call' | 'output' | 'other';
 
 export interface EnginePort {
   unlock(): void;
@@ -31,9 +43,9 @@ export interface EnginePort {
   setBalance(on: boolean): void;
   setMaster(master: number): void;
   pause(): void;
-  resume(): void;
+  resume(fade?: number): void;
   extend(): void;
-  stop(): void;
+  stop(fade?: number): void;
   idle(): Promise<void>;
 }
 
@@ -58,6 +70,10 @@ export class Session {
   plan: Plan | null = null;
   status: CoreStatus | null = null;
   error = '';
+  interruptKind: InterruptKind | null = null;
+  /** True for a «Sleep again» run (R49): half the normal master. */
+  night = false;
+  private ctxState = '';
   /** Unfinished run found at boot (forced close, crash, OS kill). */
   readonly previous: ActiveRun | null;
   private listeners = new Set<() => void>();
@@ -106,7 +122,17 @@ export class Session {
     return this.start();
   }
 
-  async start(): Promise<void> {
+  /** R49: «Sleep again» from the night clock after the end. */
+  async startNight(): Promise<void> {
+    if (this.active) return;
+    return this.start(true);
+  }
+
+  private masterOf(s: SessionInput): number {
+    return (this.night ? s.master * NIGHT_MASTER_SCALE : s.master) / 100;
+  }
+
+  async start(night = false): Promise<void> {
     const s = this.input();
     if (!audibleMix(s.mix)) {
       this.journal.add('start-refused', { reason: 'silent-mix' });
@@ -117,7 +143,13 @@ export class Session {
     this.pauseReason = null;
     this.error = '';
     this.status = null;
-    this.plan = planFor(s.timer);
+    this.interruptKind = null;
+    this.night = night;
+    // The night repeat keeps the fade type of the composition and never
+    // changes the composition or the normal master (03-Architecture §04).
+    this.plan = night
+      ? makePlan(NIGHT_MINUTES * 60, { attack: NIGHT_ATTACK, type: s.timer.fadeType })
+      : planFor(s.timer);
     this.set('preparing');
     this.cancelIdle();
     try {
@@ -137,8 +169,8 @@ export class Session {
     }
     // The mix may have changed while loading: read it again.
     const now = this.input();
-    this.engine.start(runId, this.plan, now.mix, now.master / 100, this.speed, now.balance);
-    this.journal.add('start', { runId, minutes: s.timer.minutes, plan: this.plan, mix: compact(now.mix), master: now.master, balance: now.balance, speed: this.speed });
+    this.engine.start(runId, this.plan, now.mix, this.masterOf(now), this.speed, now.balance);
+    this.journal.add(night ? 'start-night' : 'start', { runId, minutes: night ? NIGHT_MINUTES : s.timer.minutes, plan: this.plan, mix: compact(now.mix), master: now.master, played: Math.round(this.masterOf(now) * 100), balance: now.balance, speed: this.speed });
     this.writeMarker(0);
     this.set('playing');
   }
@@ -152,21 +184,23 @@ export class Session {
     this.scheduleIdle();
   }
 
-  resume(): void {
+  resume(fade?: number): void {
     if (this.state !== 'paused' && this.state !== 'interrupted') return;
     this.cancelIdle();
     this.engine.unlock();
-    this.engine.resume();
-    this.journal.add('resume', { after: this.pauseReason, t: this.status?.t });
+    this.engine.resume(fade);
+    this.journal.add(fade ? 'auto-resume' : 'resume', { after: this.pauseReason, kind: this.interruptKind, fade, t: this.status?.t });
     this.pauseReason = null;
+    this.interruptKind = null;
     this.set('playing');
   }
 
-  stop(): void {
+  /** fade: seconds to silence (the hold gesture, R50). */
+  stop(fade?: number): void {
     if (!this.active) return;
     const wasPreparing = this.state === 'preparing';
     if (wasPreparing) this.runId++; // invalidate the pending load
-    else this.engine.stop();
+    else this.engine.stop(fade);
     this.cancelIdle();
     this.journal.add('stop', { t: this.status?.t, peak: this.status ? round(this.status.peak, 4) : undefined, limited: this.status?.limited });
     this.finish('user');
@@ -188,7 +222,7 @@ export class Session {
     const s = this.input();
     const seconds = glide === true ? SCENE_GLIDE_SECONDS : typeof glide === 'number' ? glide : 0;
     this.engine.setMix(s.mix, this.state === 'playing' ? seconds : 0);
-    this.engine.setMaster(s.master / 100);
+    this.engine.setMaster(this.masterOf(s));
     this.engine.setBalance(s.balance);
   }
 
@@ -233,21 +267,46 @@ export class Session {
       case 'ready':
         this.journal.add('worklet-ready', { sampleRate: m.sampleRate, internalRate: m.internalRate });
         return;
-      case 'context':
+      case 'context': {
+        const before = this.ctxState;
+        this.ctxState = m.state;
         this.journal.add('context-state', { state: m.state, session: this.state });
-        if (this.state === 'playing' && m.state !== 'running') this.interrupt('system');
+        if (this.state === 'playing' && m.state !== 'running') {
+          // iPhone journals (P1, 16.12.2026): a call interrupts the context;
+          // removed headphones suspend it first. Only a call may come back.
+          this.interruptKind = m.state === 'interrupted' ? 'call' : 'output';
+          this.interrupt('system');
+        }
         // iOS announces a call as a lock-screen pause first and interrupts
-        // the context ~50 ms later (iPhone journal 16.12.2026): show it as a
-        // system interruption, not as the user's own pause.
+        // the context ~50 ms later: show it as a system interruption, not as
+        // the user's own pause.
         else if (this.state === 'paused' && this.pauseReason === 'remote' && m.state === 'interrupted') {
           this.pauseReason = 'system';
-          this.journal.add('interrupt', { reason: 'system', after: 'remote', t: this.status?.t });
+          this.interruptKind = 'call';
+          this.journal.add('interrupt', { reason: 'system', after: 'remote', kind: 'call', t: this.status?.t });
           this.set('interrupted');
         }
+        // The call is over: iOS leaves «interrupted» (to suspended, then
+        // running when the page is shown). R22: come back over 5 s if allowed;
+        // a pause the user made is never undone.
+        else if (before === 'interrupted' && m.state !== 'interrupted' && this.state === 'interrupted' && this.interruptKind === 'call') {
+          if (!this.input().autoResume) this.journal.add('auto-resume-off', { t: this.status?.t });
+          else if (m.state === 'running') this.resume(CALL_RESUME_FADE);
+          else {
+            // Ask the system; if it lets the context run, the 'running'
+            // state comes next and the branch below resumes.
+            this.journal.add('auto-resume-try', { state: m.state });
+            this.engine.unlock();
+          }
+        }
+        else if (m.state === 'running' && this.state === 'interrupted' && this.interruptKind === 'call' && before === 'suspended' && this.input().autoResume) {
+          this.resume(CALL_RESUME_FADE);
+        }
         return;
+      }
       case 'media':
         this.journal.add('media-' + m.event, { session: this.state });
-        if (this.state === 'playing' && m.event === 'pause') this.interrupt('media');
+        if (this.state === 'playing' && m.event === 'pause') { this.interruptKind = 'output'; this.interrupt('media'); }
         return;
     }
   }
@@ -255,6 +314,7 @@ export class Session {
   private finish(reason: EndReason): void {
     this.endReason = reason;
     this.pauseReason = null;
+    this.interruptKind = null;
     this.clearMarker();
     this.set('ended');
     this.changed();

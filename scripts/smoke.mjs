@@ -67,7 +67,7 @@ async function run(name, mode) {
     if (mode === 'stream') {
       await page.click('[data-act="open"]');
       await go('settings');
-      await page.click('details summary');
+      await page.click('details#check summary');
       await page.click('[data-act="mode"][data-mode="stream"]');
       await page.waitForLoadState('load');
       await page.waitForSelector('.view[data-screen="player"]');
@@ -192,7 +192,7 @@ async function run(name, mode) {
     await page.click('[data-act="lang"][data-lang="uk"]');
     const uk = await text('.bar h2');
     await page.click('[data-act="lang"][data-lang="en"]');
-    step('language switch uk / en', uk === 'Налаштування' && (await text('.bar h2')) === 'Settings' && (await page.textContent('.view')).includes('P2-'));
+    step('language switch uk / en', uk === 'Налаштування' && (await text('.bar h2')) === 'Settings' && (await page.textContent('.view')).includes('P3-'));
     step('no page errors', errors.length === 0, errors.join(' | '));
   } catch (error) {
     step('exception', false, String(error).split('\n').slice(0, 6).join(' / '));
@@ -223,8 +223,101 @@ async function standalone(name) {
   await browser.close();
 }
 
+// P3 night clock: settings preview, gestures on the accelerated scale.
+async function nightSmoke(name) {
+  const browser = await engines[name].launch(name === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {});
+  const context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 879 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  const label = name + '/night';
+  const step = (s, ok, info = '') => { results.push({ label, s, ok, info }); console.log((ok ? 'ok  ' : 'FAIL') + ' ' + label + ' · ' + s + (info ? ' · ' + info : '')); };
+  const hideNotices = async () => { for (const b of await page.$$('#toasts .toast button:last-child')) await b.click(); };
+  const evs = () => page.evaluate(() => JSON.parse(localStorage.getItem('tr.journal.v1') || '[]'));
+  const seen = async (ev, timeout = 15000) => {
+    const end = Date.now() + timeout;
+    while (Date.now() < end) { const hit = (await evs()).filter(e => e.ev === ev).pop(); if (hit) return hit; await page.waitForTimeout(100); }
+    throw new Error('journal event not seen: ' + ev);
+  };
+  const tap = async () => { await page.mouse.move(214, 300); await page.mouse.down(); await page.mouse.up(); };
+  const double = async () => { await tap(); await page.waitForTimeout(80); await tap(); };
+  const drag = async (dx, dy) => { await page.mouse.move(214, 400); await page.mouse.down(); await page.mouse.move(214 + dx / 2, 400 - dy / 2, { steps: 4 }); await page.mouse.move(214 + dx, 400 - dy, { steps: 4 }); await page.mouse.up(); };
+  try {
+    await page.goto(base + '?speed=60');
+    await page.waitForSelector('.view[data-screen="gallery"]');
+    await page.click('[data-act="open"]');
+    await hideNotices();
+    await page.click('[data-act="go"][data-to="settings"]');
+    step('night mode: auto-lock by default, no clock settings', await page.isVisible('.ncard.autolock[aria-pressed="true"]') && !(await page.$('.nightface')));
+    await page.click('[data-act="nightMode"][data-mode="clock"]');
+    step('night clock chosen: preview at 3 %', (await page.textContent('#nightLevelOut')) === '3%');
+    await page.fill('#nightLevel', '11');
+    await page.dispatchEvent('#nightLevel', 'input');
+    const p20 = await page.textContent('#nightLevelOut');
+    await page.fill('#nightLevel', '10');
+    await page.dispatchEvent('#nightLevel', 'input');
+    const p10 = await page.textContent('#nightLevelOut');
+    await page.fill('#nightLevel', '3');
+    await page.dispatchEvent('#nightLevel', 'input');
+    await page.dispatchEvent('#nightLevel', 'change');
+    step('brightness slider: 20 % → 10 % → 3 %', p20 === '20%' && p10 === '10%' && (await page.textContent('#nightLevelOut')) === '3%');
+    await page.click('.nightface');
+    await page.waitForSelector('#night');
+    const guide = await page.isVisible('#night .night-guide');
+    await page.click('[data-night="guide-ok"]');
+    const digits = await page.textContent('#night .digits');
+    const color = await page.evaluate(() => getComputedStyle(document.querySelector('#night .digits')).color);
+    step('preview opens the clock with the gesture guide', guide && /^\d{1,2}:\d{2}$/.test(digits) && color === 'rgb(255, 46, 33)', digits + ' ' + color);
+    await tap();
+    await page.waitForSelector('#night .night-buttons:not([hidden]) [data-night="exit"]', { timeout: 3000 });
+    await page.click('#night .night-buttons [data-night="exit"]');
+    await page.waitForSelector('#night', { state: 'detached' });
+    step('one tap shows the way back to the settings', await page.isVisible('.view[data-screen="settings"]'));
+
+    await page.click('.view [data-act="go"][data-to="player"]');
+    await page.click('#play');
+    await seen('start');
+    await page.waitForSelector('#night', { timeout: 10000 });
+    step('the clock comes by itself after the idle time during a session', !(await page.isVisible('#night .night-guide')));
+    await double();
+    const ext = await seen('extend');
+    step('double tap while playing: +15 min', ext.data.end === 3600 + 900, 'end ' + ext.data.end);
+    await drag(0, 60);
+    const v = await seen('night-gesture');
+    const lv = await page.evaluate(() => getComputedStyle(document.querySelector('#night .digits')).opacity);
+    step('swipe up: brighter digits', v.data.g === 'vertical' && v.data.level > 3, 'level ' + v.data.level + ' opacity ' + lv);
+    await drag(60, 0);
+    await page.waitForTimeout(150);
+    const h = (await evs()).filter(e => e.ev === 'night-gesture').pop();
+    step('swipe right: louder', h.data.g === 'horizontal' && h.data.master === 60, 'master ' + h.data.master);
+    await page.mouse.move(214, 300);
+    await page.mouse.down();
+    await page.waitForTimeout(2300);
+    await page.mouse.up();
+    const stop = await seen('stop');
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('tr.journal.v1') || '[]').some(e => e.ev === 'context-state' && e.data.session === 'ended'), null, { timeout: 10000 }).catch(() => {});
+    step('hold 2 s: the sound ends', !!stop);
+    await page.waitForTimeout(400);
+    await double();
+    const again = await seen('start-night');
+    step('double tap after the end: Sleep again, 30 min, half the master', again.data.minutes === 30 && again.data.plan.attack === 30 && again.data.played === 30, 'played ' + again.data.played + '%');
+    await page.waitForTimeout(400);
+    await tap();
+    await page.waitForSelector('#night .night-buttons:not([hidden]) [data-night="exit"]', { timeout: 3000 });
+    await page.click('#night .night-buttons [data-night="exit"]');
+    await page.waitForSelector('#night', { state: 'detached' });
+    step('exit returns to the player, sound still on', await page.isVisible('.view[data-screen="player"]') && (await page.textContent('#state')).startsWith('Сейчас играет'));
+    step('no page errors', errors.length === 0, errors.join(' | '));
+  } catch (error) {
+    step('exception', false, String(error).split('\n').slice(0, 6).join(' / '));
+  } finally {
+    await browser.close();
+  }
+}
+
 for (const name of wanted) {
   await standalone(name);
+  await nightSmoke(name);
   await run(name, 'direct');
   if (name === 'chromium') await run(name, 'stream');
 }

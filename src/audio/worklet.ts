@@ -34,9 +34,9 @@ class RelaxProcessor extends AudioWorkletProcessor {
         case 'balance': this.core.setBalance(m.on); break;
         case 'master': this.core.setMaster(m.master); break;
         case 'pause': this.core.pause(); break;
-        case 'resume': this.core.resume(); break;
+        case 'resume': this.core.resume(m.fade); break;
         case 'extend': this.core.extend(); break;
-        case 'stop': this.core.stop(); break;
+        case 'stop': this.core.stop(m.fade); break;
       }
       this.flush();
       this.send({ type: 'status', status: this.core.status(), wall: Date.now() });

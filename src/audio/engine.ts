@@ -160,9 +160,9 @@ export class AudioEngine {
   setBalance(on: boolean): void { this.post({ type: 'balance', on }); }
   setMaster(master: number): void { this.post({ type: 'master', master }); }
   pause(): void { this.post({ type: 'pause' }); }
-  resume(): void { this.post({ type: 'resume' }); }
+  resume(fade?: number): void { this.post({ type: 'resume', fade }); }
   extend(): void { this.post({ type: 'extend' }); }
-  stop(): void { this.post({ type: 'stop' }); }
+  stop(fade?: number): void { this.post({ type: 'stop', fade }); }
 
   /** Let the device sleep once the worklet has gone silent. */
   async idle(): Promise<void> {

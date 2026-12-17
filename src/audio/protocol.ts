@@ -18,9 +18,9 @@ export type ToWorklet =
   | { type: 'balance'; on: boolean }
   | { type: 'master'; master: number }
   | { type: 'pause' }
-  | { type: 'resume' }
+  | { type: 'resume'; fade?: number }
   | { type: 'extend' }
-  | { type: 'stop' };
+  | { type: 'stop'; fade?: number };
 
 export interface CoreStatus {
   runId: number;
