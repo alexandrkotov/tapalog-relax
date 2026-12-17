@@ -1,10 +1,11 @@
 *{box-sizing:border-box}
 html{background:#07121c;-webkit-text-size-adjust:100%}
 body{margin:0;color:#eff7fa;font:16px/1.4 -apple-system,system-ui,'Segoe UI',sans-serif;color-scheme:dark;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
-/* Fixed to the window; on the iOS home-screen app --app-h is the screen height,
-   because there the window ends a status-bar height short of the screen bottom
-   (P2 iPhone run 1 and recheck; see fitScreen in main.ts). */
-main{position:fixed;top:0;left:0;right:0;height:var(--app-h,100%);max-width:520px;margin:0 auto;overflow:hidden}
+/* Fixed to the window. On the iOS home-screen app the window ends a status-bar
+   height above the screen bottom and iOS fills the rest with the background
+   colour (see fitScreen in main.ts); the lower edge fades into that colour. */
+main{position:fixed;inset:0;max-width:520px;margin:0 auto;overflow:hidden}
+.short-window main::after{content:'';position:absolute;left:0;right:0;bottom:0;height:28px;background:linear-gradient(#07121c00,#07121c);pointer-events:none;z-index:5}
 button,select,input{font:inherit;color:inherit}
 button{cursor:pointer;background:#ffffff14;border-radius:18px;min-height:44px;padding:8px 14px;border:1px solid #ffffff24;-webkit-user-select:none;user-select:none}
 button:disabled,select:disabled{opacity:.4;cursor:default}
@@ -148,7 +149,7 @@ pre.log{margin:0;max-height:38svh;overflow:auto;font:11px/1.45 ui-monospace,Menl
 .toast button{min-height:36px;font-size:14px;padding:4px 12px}
 
 /* Sheets */
-.sheet{position:fixed;top:0;left:0;right:0;height:var(--app-h,100%);z-index:30;background:#000a;display:flex;align-items:flex-end;justify-content:center}
+.sheet{position:fixed;inset:0;z-index:30;background:#000a;display:flex;align-items:flex-end;justify-content:center}
 .sheet section{width:100%;max-width:520px;background:#0e2230;border-radius:24px 24px 0 0;padding:16px 18px calc(env(safe-area-inset-bottom) + 18px);display:grid;gap:10px}
 .sheet h3{margin:0;text-transform:none;letter-spacing:0;font-size:17px;color:#eff7fa}
 .sheet .option{text-align:left;display:flex;align-items:center;gap:10px}

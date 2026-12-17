@@ -202,19 +202,24 @@ async function run(name, mode) {
 }
 
 // iOS home-screen app: the window is a status-bar height shorter than the
-// screen. Emulated with navigator.standalone and a taller screen.
+// screen. Emulated with navigator.standalone and a taller screen: the app
+// keeps the window height (nothing hidden under the strip) and fades its edge.
 async function standalone(name) {
   const browser = await engines[name].launch();
-  const context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 880 }, screen: { width: 428, height: 926 } });
+  const context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 879 }, screen: { width: 428, height: 926 } });
   await context.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
   const page = await context.newPage();
   await page.goto(base);
   await page.waitForSelector('.view[data-screen="gallery"]');
-  const h = await page.evaluate(() => document.querySelector('main').getBoundingClientRect().height);
+  const r = await page.evaluate(() => ({
+    h: document.querySelector('main').getBoundingClientRect().height,
+    open: document.querySelector('[data-act="open"]').getBoundingClientRect().bottom,
+    fade: getComputedStyle(document.querySelector('main'), '::after').content !== 'none',
+  }));
   const v = await page.evaluate(() => JSON.parse(localStorage.getItem('tr.journal.v1') || '[]').find(e => e.ev === 'viewport')?.data);
-  const ok = h === 926 && v?.fit === true;
-  results.push({ label: name + '/standalone', s: 'home-screen app fills the screen, not the shorter window', ok });
-  console.log((ok ? 'ok  ' : 'FAIL') + ' ' + name + '/standalone · home-screen app fills the screen · main ' + h + ' px, window 880, screen 926');
+  const ok = r.h === 879 && r.open <= 879 && r.fade && v?.short === true;
+  results.push({ label: name + '/standalone', s: 'short home-screen window: app fits it, edge fades', ok });
+  console.log((ok ? 'ok  ' : 'FAIL') + ' ' + name + '/standalone · short home-screen window: app fits it, edge fades · main ' + r.h + ', «Open» bottom ' + Math.round(r.open) + ', fade ' + r.fade);
   await browser.close();
 }
 

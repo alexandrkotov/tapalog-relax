@@ -74,16 +74,18 @@ async function openRepository(): Promise<Repository> {
   }
 }
 
-// iOS home-screen app with a translucent status bar: the layout viewport is
-// one status-bar height shorter than the screen, so even a fixed full-window
-// element leaves a strip at the bottom (P2 iPhone recheck: 46 pt of 926).
-// Standalone and portrait, the app owns the whole screen: take its height.
-function fitScreen(): { inner: number; screen: number; fit: boolean } {
+// iOS home-screen app with a translucent status bar: iOS makes the page window
+// one status-bar height shorter than the screen (879 of 926 pt on the test
+// iPhone) and leaves a native strip below it. A page cannot draw there:
+// stretching the app to the screen height only hid its bottom under the
+// strip (P2 recheck). So the app keeps the window height, and its lower edge
+// fades into the strip's colour so the edge does not read as a cut.
+function fitScreen(): { inner: number; screen: number; short: boolean } {
   const standalone = matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
   const gap = window.screen.height - innerHeight;
-  const fit = standalone && innerHeight > innerWidth && gap > 0 && gap < 100;
-  document.documentElement.style.setProperty('--app-h', fit ? window.screen.height + 'px' : '100%');
-  return { inner: innerHeight, screen: window.screen.height, fit };
+  const short = standalone && innerHeight > innerWidth && gap > 0 && gap < 100;
+  document.documentElement.classList.toggle('short-window', short);
+  return { inner: innerHeight, screen: window.screen.height, short };
 }
 
 async function boot(): Promise<void> {
