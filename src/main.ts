@@ -74,8 +74,22 @@ async function openRepository(): Promise<Repository> {
   }
 }
 
+// iOS home-screen app with a translucent status bar: the layout viewport is
+// one status-bar height shorter than the screen, so even a fixed full-window
+// element leaves a strip at the bottom (P2 iPhone recheck: 46 pt of 926).
+// Standalone and portrait, the app owns the whole screen: take its height.
+function fitScreen(): { inner: number; screen: number; fit: boolean } {
+  const standalone = matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
+  const gap = window.screen.height - innerHeight;
+  const fit = standalone && innerHeight > innerWidth && gap > 0 && gap < 100;
+  document.documentElement.style.setProperty('--app-h', fit ? window.screen.height + 'px' : '100%');
+  return { inner: innerHeight, screen: window.screen.height, fit };
+}
+
 async function boot(): Promise<void> {
-  journal.add('app-open', { build: BUILD, speed, ...deviceFacts() });
+  journal.add('app-open', { build: BUILD, speed, online: navigator.onLine, ...deviceFacts() });
+  journal.add('viewport', fitScreen());
+  addEventListener('resize', () => { fitScreen(); });
   const repo = await openRepository();
   col = await Collection.open(repo, (error, what) => {
     journal.add('write-error', { what, message: String(error) });

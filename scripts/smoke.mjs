@@ -201,7 +201,25 @@ async function run(name, mode) {
   }
 }
 
+// iOS home-screen app: the window is a status-bar height shorter than the
+// screen. Emulated with navigator.standalone and a taller screen.
+async function standalone(name) {
+  const browser = await engines[name].launch();
+  const context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 880 }, screen: { width: 428, height: 926 } });
+  await context.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.waitForSelector('.view[data-screen="gallery"]');
+  const h = await page.evaluate(() => document.querySelector('main').getBoundingClientRect().height);
+  const v = await page.evaluate(() => JSON.parse(localStorage.getItem('tr.journal.v1') || '[]').find(e => e.ev === 'viewport')?.data);
+  const ok = h === 926 && v?.fit === true;
+  results.push({ label: name + '/standalone', s: 'home-screen app fills the screen, not the shorter window', ok });
+  console.log((ok ? 'ok  ' : 'FAIL') + ' ' + name + '/standalone · home-screen app fills the screen · main ' + h + ' px, window 880, screen 926');
+  await browser.close();
+}
+
 for (const name of wanted) {
+  await standalone(name);
   await run(name, 'direct');
   if (name === 'chromium') await run(name, 'stream');
 }
