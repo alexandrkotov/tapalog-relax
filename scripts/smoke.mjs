@@ -61,6 +61,7 @@ async function run(name, mode) {
     await page.goto(base + '?speed=120');
     await page.waitForSelector('.view[data-screen="gallery"]');
     step('first run opens the scene gallery in the device language', (await text('h1')) === 'Где отдохнём?' && await page.evaluate(() => document.documentElement.lang) === 'ru');
+    step('app fills the whole window (no strip at the bottom)', await page.evaluate(() => Math.abs(document.querySelector('main').getBoundingClientRect().height - innerHeight) < 1));
     step('six scenes, no sound before Play', (await page.$$('.tile')).length === 6 && !(await journal(page)).some(e => e.ev === 'start'));
 
     if (mode === 'stream') {
@@ -130,7 +131,10 @@ async function run(name, mode) {
     await page.click('#nameOk');
     await waitFor(page, 'save-new');
     step('save as new', (await text('.bar h2')) === 'Мой вечер');
-    await go('player');
+    const passing = await page.$$eval('#toasts [data-passing]', n => n.length);
+    await page.evaluate(() => document.querySelector('[data-act="go"][data-to="player"]').click());
+    await page.waitForSelector('.view[data-screen="player"]');
+    step('passing notices leave on a screen change', passing > 0 && (await page.$$eval('#toasts [data-passing]', n => n.length)) === 0, passing + ' before');
 
     // Scene change while playing: glide, same session.
     await page.click('[data-act="next"]');
@@ -149,6 +153,8 @@ async function run(name, mode) {
     await page.click('#extend');
     const ext = await waitFor(page, 'extend');
     step('+15 min applied by the audio thread', ext.data.end === 1200, 'end ' + ext.data.end + ' s');
+    await page.waitForFunction(() => document.querySelector('#timerChip')?.textContent === '20 мин', null, { timeout: 5000 }).catch(() => {});
+    step('timer chip shows the session timer', (await text('#timerChip')) === '20 мин', await text('#timerChip'));
     const end = await waitFor(page, 'end', 40000);
     step('timer ends the session', end.data.reason === 'timer', 't=' + end.data.t + ' peak=' + end.data.peak);
     step('audio was rendered (non-silent peak)', end.data.peak > 0.01 && end.data.peak < 1);
@@ -159,6 +165,8 @@ async function run(name, mode) {
     await context.setOffline(true);
     await page.reload();
     await page.waitForSelector('.view[data-screen="player"]');
+    const sw = (await journal(page)).filter(e => e.ev === 'sw-registered').pop();
+    step('offline start skips the service worker network check', sw?.data.offline === true);
     step('reload offline restores the last composition', (await text('.hero .title')) === titleAfter, await text('.hero .title'));
     step('no autoplay after reload', (await text('#state')).startsWith('Выбранная сцена') && !(await journal(page)).slice(-5).some(e => e.ev === 'start'));
     await go('collection');
@@ -172,9 +180,15 @@ async function run(name, mode) {
     const lastTick = j.slice(second).filter(e => e.ev === 'tick').length;
     step('plays offline from the cache', !j.some(e => e.ev === 'engine-error' || e.ev === 'error') && lastTick > 0, lastTick + ' ticks');
     await page.click('#stop');
-    await waitFor(page, 'stop');
+    const stop = await waitFor(page, 'stop');
+    step('stop logs the peak', stop.data.peak > 0 && stop.data.limited !== undefined, 'peak=' + stop.data.peak);
 
     await go('settings');
+    step('set size in megabytes of the language', (await page.textContent('.view')).includes('МБ'));
+    await page.click('[data-act="balance"]');
+    const bal = await waitFor(page, 'balance');
+    await page.click('[data-act="balance"]');
+    step('balance switch logged', bal.data.on === false);
     await page.click('[data-act="lang"][data-lang="uk"]');
     const uk = await text('.bar h2');
     await page.click('[data-act="lang"][data-lang="en"]');

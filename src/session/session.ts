@@ -168,7 +168,7 @@ export class Session {
     if (wasPreparing) this.runId++; // invalidate the pending load
     else this.engine.stop();
     this.cancelIdle();
-    this.journal.add('stop', { t: this.status?.t });
+    this.journal.add('stop', { t: this.status?.t, peak: this.status ? round(this.status.peak, 4) : undefined, limited: this.status?.limited });
     this.finish('user');
     if (wasPreparing) void this.engine.idle();
   }

@@ -73,8 +73,17 @@ export function setupOffline(journal: Journal, hooks: OfflineHooks, canReload: (
     }
     await verify();
   };
-  navigator.serviceWorker.register('./sw.js').then(reg => {
-    journal.add('sw-registered', { scope: reg.scope, active: !!reg.active, waiting: !!reg.waiting });
+  // register() also asks the network for a newer sw.js. Without network iOS
+  // answers that with a system alert ("Turn Off Airplane Mode…", P2 iPhone
+  // run 11), so offline the existing registration is used and the update
+  // check waits for the network to return.
+  const offlineStart = !navigator.onLine && !!navigator.serviceWorker.controller;
+  const registration = offlineStart
+    ? navigator.serviceWorker.getRegistration().then(r => r ?? navigator.serviceWorker.register('./sw.js'))
+    : navigator.serviceWorker.register('./sw.js');
+  registration.then(reg => {
+    journal.add('sw-registered', { scope: reg.scope, active: !!reg.active, waiting: !!reg.waiting, offline: offlineStart });
+    if (offlineStart) addEventListener('online', () => { reg.update().catch(() => {}); }, { once: true });
     const offer = (worker: ServiceWorker | null) => {
       if (!worker) return;
       hooks.onUpdateReady(() => {

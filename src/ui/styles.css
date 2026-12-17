@@ -1,7 +1,9 @@
 *{box-sizing:border-box}
 html{background:#07121c;-webkit-text-size-adjust:100%}
 body{margin:0;color:#eff7fa;font:16px/1.4 -apple-system,system-ui,'Segoe UI',sans-serif;color-scheme:dark;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
-main{position:relative;max-width:520px;margin:auto;height:100svh;overflow:hidden}
+/* Fixed to the whole screen: 100svh came out ~30 pt short on the iOS home-screen
+   app and left a dark strip at the bottom (P2 iPhone run 1). */
+main{position:fixed;inset:0;max-width:520px;margin:0 auto;overflow:hidden}
 button,select,input{font:inherit;color:inherit}
 button{cursor:pointer;background:#ffffff14;border-radius:18px;min-height:44px;padding:8px 14px;border:1px solid #ffffff24;-webkit-user-select:none;user-select:none}
 button:disabled,select:disabled{opacity:.4;cursor:default}
@@ -105,6 +107,8 @@ input[type=range]{width:100%;min-width:0;margin:0;height:40px;accent-color:#8cdb
 .soundtile .mark .ic{width:16px;height:16px}
 .big-ic .ic{width:34px;height:34px;color:#8cdbd3;margin-bottom:auto}
 .soundtile .big-ic{margin-bottom:auto}
+/* Two lines kept for the note so names line up whatever the note length. */
+.soundtile>.mini{min-height:2.8em;line-height:1.4}
 
 /* Timer */
 label.field{display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px;min-height:48px}

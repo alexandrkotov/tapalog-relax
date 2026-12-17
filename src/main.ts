@@ -79,7 +79,7 @@ async function boot(): Promise<void> {
   const repo = await openRepository();
   col = await Collection.open(repo, (error, what) => {
     journal.add('write-error', { what, message: String(error) });
-    notice(t('notice.writeFail', { what }), 'warn');
+    notice(t('notice.writeFail', { what }), 'warn', undefined, true);
   });
   settings = cleanSettings(col.meta[SETTINGS_META]);
   setLang(settings.language === 'auto' ? detectLang(navigator.languages?.length ? navigator.languages : [navigator.language]) : settings.language);
@@ -94,13 +94,13 @@ async function boot(): Promise<void> {
   screen = settings.started ? 'player' : 'gallery';
   journal.add('restore', { composition: currentId, draft: col.dirty(currentId), storage: col.storage, lang: lang() });
 
-  if (repo.kind === 'memory') notice(t('notice.storageFail'), 'warn');
+  if (repo.kind === 'memory') notice(t('notice.storageFail'), 'warn', undefined, true);
   if (session.previous) {
     const p = session.previous;
     notice(t('notice.previous', { t: clock(p.t), end: clock(p.end) }), 'warn');
   }
   if (speed > 1) notice(t('notice.speed', { n: speed }), 'warn');
-  if (!isSecureContext) notice(t('notice.insecure'), 'warn');
+  if (!isSecureContext) notice(t('notice.insecure'), 'warn', undefined, true);
 
   let lastLive = 0, pendingLive = false, prevState = session.state;
   session.onChange(() => {
@@ -148,6 +148,7 @@ function go(next: Screen): void {
   if (next === 'gallery') galleryPick = currentId;
   if (screen === 'player' || screen === 'mixer') backTo = screen;
   screen = next;
+  document.querySelectorAll('#toasts [data-passing]').forEach(n => n.remove());
   render();
   root.querySelector('.view')?.scrollTo(0, 0);
 }
@@ -298,7 +299,7 @@ function playerHtml(): string {
     <p class="sub" id="sub"></p>
    </section>
    ${fav ? `<div class="center">${favChip(fav)}</div>` : ''}
-   <div class="center"><button class="chip" data-act="go" data-to="timer">${icon('clock')} ${t('player.minutes', { n: r.timer.minutes })}</button></div>
+   <div class="center"><button class="chip" data-act="go" data-to="timer">${icon('clock')} <span id="timerChip">${t('player.minutes', { n: chipMinutes() })}</span></button></div>
    <div class="transport">
     <button class="icon round" data-act="prev" aria-label="${t('player.prev')}">${icon('back')}</button>
     <button class="play" id="play" data-act="play"></button>
@@ -433,7 +434,12 @@ function settingsHtml(): string {
     <p class="mini center">${t('settings.build', { b: BUILD })}</p>`;
 }
 
-const mb = (bytes: number) => (bytes / 1048576).toLocaleString(lang(), { maximumFractionDigits: 1 }) + ' MB';
+// Unit in the reader's language: МБ in ru and uk, MB in en and es.
+const mb = (bytes: number) => {
+  const n = bytes / 1048576;
+  try { return new Intl.NumberFormat(lang(), { style: 'unit', unit: 'megabyte', unitDisplay: 'short', maximumFractionDigits: 1 }).format(n); }
+  catch { return n.toLocaleString(lang(), { maximumFractionDigits: 1 }) + ' MB'; }
+};
 
 function line(ts: number, ev: string, data?: Record<string, unknown>): string {
   const body = data ? Object.entries(data).filter(([k]) => k !== 'ua').map(([k, v]) => k + '=' + (typeof v === 'object' ? JSON.stringify(v) : String(v))).join(' ') : '';
@@ -450,6 +456,8 @@ function renderBadge(): void {
 }
 
 // ---------- live parts (time, state, buttons) ----------
+/** During a session the chip shows that session's timer (with +15), not the open composition's. */
+const chipMinutes = (): number => (session.active && session.plan ? Math.round(session.plan.end / 60) : current().timer.minutes);
 const sessionPlan = (): Plan => (session.plan && (session.active || session.state === 'ended') ? session.plan : planFor(current().timer));
 
 function live(): void {
@@ -460,6 +468,8 @@ function live(): void {
   if (stateEl) stateEl.textContent = t(('state.' + st) as MessageKey) + (speed > 1 ? ' · ×' + speed : '');
   const time = root.querySelector('#time');
   if (time) time.textContent = session.active ? clock(Math.max(0, plan.end - tNow)) : st === 'ended' ? '0:00' : clock(plan.end);
+  const chip = root.querySelector('#timerChip');
+  if (chip) chip.textContent = t('player.minutes', { n: chipMinutes() });
   const play = root.querySelector<HTMLButtonElement>('#play');
   if (play) {
     const label = st === 'playing' ? t('player.pause') : st === 'paused' || st === 'interrupted' ? t('player.resume') : t('player.play');
@@ -510,11 +520,15 @@ function renderGraph(g: Element, plan: Plan, tNow: number): void {
 }
 
 // ---------- notices (fixed area: visible wherever the page is scrolled) ----------
-function notice(text: string, kind: '' | 'warn' = '', action?: [string, () => void]): void {
+// Info hides after 5 s, warnings after 12 s; one with a button or marked
+// `stay` waits for the user. On a screen change the passing ones go, so they
+// never sit over sliders and rows (P2 iPhone run 6).
+function notice(text: string, kind: '' | 'warn' = '', action?: [string, () => void], stay = false): void {
   let area = document.getElementById('toasts');
   if (!area) { area = h('div', { id: 'toasts', 'aria-live': 'polite' }); document.body.append(area); }
   for (const old of area.children) if (old.getAttribute('data-text') === text) old.remove();
   const n = h('div', { class: 'toast ' + kind, role: 'status', 'data-text': text });
+  if (!action && !stay) n.dataset.passing = '1';
   n.append(h('span', {}, text));
   const buttons = h('div', { class: 'row' });
   if (action) {
@@ -527,7 +541,7 @@ function notice(text: string, kind: '' | 'warn' = '', action?: [string, () => vo
   buttons.append(close);
   n.append(buttons);
   area.append(n);
-  if (!kind && !action) setTimeout(() => n.remove(), 5000);
+  if (!action && !stay) setTimeout(() => n.remove(), kind ? 12000 : 5000);
 }
 
 // ---------- sheets ----------
@@ -627,7 +641,7 @@ root.addEventListener('click', e => {
       render();
       break;
     }
-    case 'balance': settings.balance = !settings.balance; saveSettings(); apply(); render(); break;
+    case 'balance': settings.balance = !settings.balance; saveSettings(); apply(); journal.add('balance', { on: settings.balance, session: session.state }); render(); break;
     case 'mode':
       if (session.active || settings.outputMode === d.mode) break;
       settings.outputMode = d.mode as OutputMode;
@@ -744,6 +758,7 @@ async function sendJournal(): Promise<void> {
 // The local test server (scripts/serve-iphone.mjs) accepts journal uploads.
 // Checked at start, when the network returns and when the app is shown again.
 function checkPc(): void {
+  if (!navigator.onLine) { if (pcAvailable) { pcAvailable = false; if (screen === 'settings') render(); } return; }
   fetch('./api/ping', { cache: 'no-store' }).then(r => r.ok && r.headers.get('x-tapalog') === 'p1').then(ok => {
     if (pcAvailable !== !!ok) { pcAvailable = !!ok; if (screen === 'settings') render(); }
   }).catch(() => { if (pcAvailable) { pcAvailable = false; if (screen === 'settings') render(); } });
