@@ -227,6 +227,17 @@ async function standalone(name) {
 async function nightSmoke(name) {
   const browser = await engines[name].launch(name === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {});
   const context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 879 } });
+  // Headless browsers refuse the wake lock: stand in one that counts what is held.
+  await context.addInitScript(() => {
+    window.__held = 0;
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => {
+      window.__held++;
+      const l = new EventTarget();
+      l.released = false;
+      l.release = async () => { if (!l.released) { l.released = true; window.__held--; l.dispatchEvent(new Event('release')); } };
+      return l;
+    } } });
+  });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
@@ -280,7 +291,7 @@ async function nightSmoke(name) {
     await page.waitForSelector('#night', { timeout: 10000 });
     step('the clock comes by itself after the idle time during a session', !(await page.isVisible('#night .night-guide')));
     const log = await evs();
-    const wait = log.findIndex(e => e.ev === 'wakelock' && e.data.on && e.data.why === 'idle-wait');
+    const wait = log.findIndex(e => e.ev === 'wakelock' && e.data.ok && e.data.why === 'idle-wait');
     const open = log.findLastIndex(e => e.ev === 'night-open' && e.data.why === 'idle');
     step('the screen is held while waiting for the clock (Auto-Lock 30 s)', wait >= 0 && wait < open, 'wakelock #' + wait + ', night-open #' + open);
     await double();
@@ -311,6 +322,10 @@ async function nightSmoke(name) {
     await page.click('#night .night-buttons [data-night="exit"]');
     await page.waitForSelector('#night', { state: 'detached' });
     step('exit returns to the player, sound still on', await page.isVisible('.view[data-screen="player"]') && (await page.textContent('#state')).startsWith('Сейчас играет'));
+    await page.click('#play');
+    const let_go = await page.waitForFunction(() => window.__held === 0, null, { timeout: 5000 }).then(() => true, () => false);
+    const why = (await evs()).filter(e => e.ev === 'wakelock').pop();
+    step('on pause the phone may lock: the screen is let go', let_go && why.data.on === false && why.data.why === 'idle-off', JSON.stringify(why.data));
     step('no page errors', errors.length === 0, errors.join(' | '));
   } catch (error) {
     step('exception', false, String(error).split('\n').slice(0, 6).join(' / '));

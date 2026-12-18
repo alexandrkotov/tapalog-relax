@@ -185,7 +185,9 @@ function armIdle(): void {
   if (idleTimer) clearTimeout(idleTimer);
   idleTimer = null;
   if (!col || night.open) return; // the open clock holds the screen itself
-  if (settings.night.mode === 'autolock' || !session.active) { void keeper.keep(false, 'idle-off'); return; }
+  // Only while it sounds: a paused phone may lock as usual.
+  const sounding = () => session.state === 'playing' || session.state === 'preparing';
+  if (settings.night.mode === 'autolock' || !sounding()) { void keeper.keep(false, 'idle-off'); return; }
   // Auto-Lock can be as short as this wait (30 s): without the lock the phone
   // locks before the clock comes.
   void keeper.keep(true, 'idle-wait');
@@ -193,7 +195,7 @@ function armIdle(): void {
   idleTimer = setTimeout(() => {
     idleTimer = null;
     if (night.open) return;
-    if (screen !== 'player' || !session.active || settings.night.mode === 'autolock' || document.querySelector('.sheet')) {
+    if (screen !== 'player' || !sounding() || settings.night.mode === 'autolock' || document.querySelector('.sheet')) {
       void keeper.keep(false, 'idle-elsewhere');
       return;
     }
@@ -510,8 +512,9 @@ function settingsHtml(): string {
 // R29–R31, R50: three cards with previews; the clock settings only when a clock is chosen.
 function nightSettingsHtml(): string {
   const n = settings.night;
+  const sample = `<b>${clockText(new Date(2026, 0, 1, 21, 17))}</b>`;
   const cards = NIGHT_MODES.map(m => `<button class="ncard ${m}" data-act="nightMode" data-mode="${m}" aria-pressed="${n.mode === m}">
-      <i>${m === 'autolock' ? icon('moon') : m === 'scene' ? sceneArt(current().scene, 'thumb') + '<b>21:17</b>' : '<b>21:17</b>'}</i>${t(('night.mode.' + m) as MessageKey)}</button>`).join('');
+      <i>${m === 'autolock' ? icon('moon') : m === 'scene' ? sceneArt(current().scene, 'thumb') + sample : sample}</i>${t(('night.mode.' + m) as MessageKey)}</button>`).join('');
   const desc = `<p class="mini">${t(('night.desc.' + n.mode) as MessageKey)}</p>`;
   if (n.mode === 'autolock') return `<div class="ncards">${cards}</div>${desc}`;
   const pct = clockPercent(n.level);
@@ -519,7 +522,7 @@ function nightSettingsHtml(): string {
     <div class="glass">
      <button class="nightface" data-act="nightPreview" aria-label="${t('night.preview')}">
       ${n.mode === 'scene' ? `<span class="nf-bg">${sceneArt(current().scene, 'thumb')}</span>` : ''}
-      <span class="nf-digits">${clockText(new Date(), lang())}</span></button>
+      <span class="nf-digits">${clockText(new Date())}</span></button>
      <p class="mini center">${t('night.preview')}</p>
      <div class="line">${t('night.color')}<span class="swatches">${CLOCK_COLORS.map((c, i) =>
       `<button class="swatch" data-act="nightColor" data-n="${i}" style="background:${c}" aria-pressed="${n.color === i}" aria-label="${t(('night.color.' + i) as MessageKey)}"></button>`).join('')}</span></div>

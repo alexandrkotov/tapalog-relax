@@ -22,6 +22,8 @@ export function deviceFacts(): Record<string, unknown> {
     mediaSession: 'mediaSession' in navigator,
     audioSession: 'audioSession' in navigator,
     wakeLock: 'wakeLock' in navigator,
+    fullscreen: document.fullscreenEnabled ?? false,
+    hourCycle: new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle ?? '',
     battery: 'getBattery' in navigator,
     worklet: typeof AudioWorkletNode !== 'undefined',
   };

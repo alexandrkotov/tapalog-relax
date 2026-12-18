@@ -54,6 +54,10 @@ describe('T12 · clock text (R31)', () => {
     expect(clockText(at, 'es')).toBe('21:07');
     expect(clockText(at, 'en')).toBe('9:07');
   });
+  test('without a locale: the format of the device, not of the app language', () => {
+    const h12 = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12;
+    expect(clockText(at)).toBe(h12 ? '9:07' : '21:07');
+  });
 });
 
 class FakeEngine implements EnginePort {

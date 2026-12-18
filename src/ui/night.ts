@@ -9,10 +9,12 @@ import { charging, ScreenKeeper } from '../platform/wakelock.ts';
 import { CLOCK_COLORS, CLOCK_STEPS, clockPercent, type AppSettings } from '../model/settings.ts';
 import { HOLD_STOP_FADE, type Session } from '../session/session.ts';
 import { h } from './dom.ts';
-import { lang, t } from './i18n.ts';
+import { t } from './i18n.ts';
 
 /** Hours and minutes in the reader's hour cycle, without seconds or AM/PM (R31). */
-export function clockText(date: Date, locale: string): string {
+/** Hours and minutes; without a locale in the phone's own 12/24-hour format,
+ *  whatever the language of the app. */
+export function clockText(date: Date, locale?: string): string {
   const parts = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).formatToParts(date);
   const hour = parts.find(p => p.type === 'hour')?.value ?? String(date.getHours());
   const minute = parts.find(p => p.type === 'minute')?.value ?? String(date.getMinutes()).padStart(2, '0');
@@ -110,7 +112,7 @@ export class NightClock {
     if (!el) return;
     const n = this.host.settings().night;
     const digits = el.querySelector<HTMLElement>('.digits')!;
-    digits.textContent = clockText(new Date(), lang());
+    digits.textContent = clockText(new Date());
     const color = CLOCK_COLORS[n.color] ?? CLOCK_COLORS[0];
     const op = digitOpacity(clockPercent(n.level));
     digits.style.color = color;
