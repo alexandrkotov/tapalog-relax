@@ -279,6 +279,10 @@ async function nightSmoke(name) {
     await seen('start');
     await page.waitForSelector('#night', { timeout: 10000 });
     step('the clock comes by itself after the idle time during a session', !(await page.isVisible('#night .night-guide')));
+    const log = await evs();
+    const wait = log.findIndex(e => e.ev === 'wakelock' && e.data.on && e.data.why === 'idle-wait');
+    const open = log.findLastIndex(e => e.ev === 'night-open' && e.data.why === 'idle');
+    step('the screen is held while waiting for the clock (Auto-Lock 30 s)', wait >= 0 && wait < open, 'wakelock #' + wait + ', night-open #' + open);
     await double();
     const ext = await seen('extend');
     step('double tap while playing: +15 min', ext.data.end === 3600 + 900, 'end ' + ext.data.end);

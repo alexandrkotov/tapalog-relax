@@ -1,5 +1,5 @@
 // Screen wake lock for the night clock (R30, 03-Architecture §06): asked for
-// while the clock is shown, released on exit, asked again when the page comes
+// while the clock is awaited or shown, released on exit, asked again when the page comes
 // back (the system drops it when the page is hidden). Everything is logged:
 // whether iOS keeps the screen on is decided on the device, not here.
 
@@ -11,6 +11,7 @@ type WakeLockApi = { request(type: 'screen'): Promise<Sentinel> };
 export class ScreenKeeper {
   private sentinel: Sentinel | null = null;
   private wanted = false;
+  private pending = false;
 
   constructor(private readonly journal: Journal) {
     document.addEventListener('visibilitychange', () => {
@@ -33,9 +34,11 @@ export class ScreenKeeper {
   }
 
   private async acquire(why: string): Promise<void> {
-    if (this.held) return;
+    // One request at a time: a second sentinel would never be released.
+    if (this.held || this.pending) return;
     const api = (navigator as Navigator & { wakeLock?: WakeLockApi }).wakeLock;
     if (!api) { this.journal.add('wakelock', { on: true, ok: false, why, error: 'unsupported' }); return; }
+    this.pending = true;
     try {
       const s = await api.request('screen');
       this.sentinel = s;
@@ -48,6 +51,8 @@ export class ScreenKeeper {
       if (!this.wanted) await this.release('late');
     } catch (error) {
       this.journal.add('wakelock', { on: true, ok: false, why, error: String(error) });
+    } finally {
+      this.pending = false;
     }
   }
 

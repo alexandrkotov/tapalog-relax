@@ -184,11 +184,19 @@ async function boot(): Promise<void> {
 function armIdle(): void {
   if (idleTimer) clearTimeout(idleTimer);
   idleTimer = null;
-  if (!col || night.open || settings.night.mode === 'autolock' || !session.active) return;
+  if (!col || night.open) return; // the open clock holds the screen itself
+  if (settings.night.mode === 'autolock' || !session.active) { void keeper.keep(false, 'idle-off'); return; }
+  // Auto-Lock can be as short as this wait (30 s): without the lock the phone
+  // locks before the clock comes.
+  void keeper.keep(true, 'idle-wait');
   // The accelerated test scale shortens the wait too (?speed=).
   idleTimer = setTimeout(() => {
     idleTimer = null;
-    if (night.open || screen !== 'player' || !session.active || settings.night.mode === 'autolock' || document.querySelector('.sheet')) return;
+    if (night.open) return;
+    if (screen !== 'player' || !session.active || settings.night.mode === 'autolock' || document.querySelector('.sheet')) {
+      void keeper.keep(false, 'idle-elsewhere');
+      return;
+    }
     night.show('idle');
   }, Math.max(500, 30000 / speed));
 }
