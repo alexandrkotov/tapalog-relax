@@ -226,7 +226,7 @@ async function standalone(name) {
 // P3 night clock: settings preview, gestures on the accelerated scale.
 async function nightSmoke(name) {
   const browser = await engines[name].launch(name === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {});
-  const context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 879 } });
+  const context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 879 }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1' });
   // Headless browsers refuse the wake lock: stand in one that counts what is held.
   await context.addInitScript(() => {
     window.__held = 0;
@@ -262,6 +262,8 @@ async function nightSmoke(name) {
     step('night mode: auto-lock by default, no clock settings', await page.isVisible('.ncard.autolock[aria-pressed="true"]') && !(await page.$('.nightface')));
     await page.click('[data-act="nightMode"][data-mode="clock"]');
     step('night clock chosen: preview at 3 %', (await page.textContent('#nightLevelOut')) === '3%');
+    await page.click('#barHint summary');
+    step('iPhone: how to dim the white status bar', (await page.textContent('#barHint')).includes('Color Filters') && await page.isVisible('#barHint p:last-child'));
     await page.fill('#nightLevel', '11');
     await page.dispatchEvent('#nightLevel', 'input');
     const p20 = await page.textContent('#nightLevelOut');

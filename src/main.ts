@@ -536,6 +536,8 @@ function nightSettingsHtml(): string {
      ${n.after === 'auto' ? `<p class="mini">${t('night.afterHint')}</p>` : ''}
      ${ScreenKeeper.supported ? '' : `<p class="mini">${t('night.noWakeLock')}</p>`}
     </div>
+    ${/iPhone/.test(navigator.userAgent) ? `<details class="glass" id="barHint"><summary>${t('night.bar.title')}</summary>
+     <p class="mini">${t('night.bar.1')}</p><p class="mini">${t('night.bar.2')}</p><p class="mini">${t('night.bar.3')}</p></details>` : ''}
     <div class="glass"><p class="mini">${t('night.gestures')}</p>
      ${GESTURES.map(g => `<div class="line">${t(('night.gesture.' + g) as MessageKey)}<button class="tog ${n.gestures[g] ? 'on' : ''}" data-act="gesture" data-g="${g}" role="switch" aria-checked="${n.gestures[g]}" aria-label="${t(('night.gesture.' + g) as MessageKey)}"></button></div>`).join('')}
      <p class="mini">${t('night.gesturesHint')}</p>
