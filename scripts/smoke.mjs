@@ -262,8 +262,8 @@ async function nightSmoke(name) {
     step('night mode: auto-lock by default, no clock settings', await page.isVisible('.ncard.autolock[aria-pressed="true"]') && !(await page.$('.nightface')));
     await page.click('[data-act="nightMode"][data-mode="clock"]');
     step('night clock chosen: preview at 3 %', (await page.textContent('#nightLevelOut')) === '3%');
-    await page.click('#barHint summary');
-    step('iPhone: how to dim the white status bar', (await page.textContent('#barHint')).includes('Color Filters') && await page.isVisible('#barHint p:last-child'));
+    const barHint = await page.textContent('#barHint');
+    step('iPhone: says the iOS bar stays, no advice to change phone settings', barHint.includes('iOS') && !barHint.includes('Color Filters'));
     await page.fill('#nightLevel', '11');
     await page.dispatchEvent('#nightLevel', 'input');
     const p20 = await page.textContent('#nightLevelOut');
