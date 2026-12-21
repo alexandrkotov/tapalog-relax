@@ -6,7 +6,7 @@
 
 import type { Journal } from '../platform/journal.ts';
 import { charging, ScreenKeeper } from '../platform/wakelock.ts';
-import { CLOCK_COLORS, CLOCK_STEPS, clockPercent, type AppSettings } from '../model/settings.ts';
+import { CLOCK_COLORS, CLOCK_STEPS, clockPercent, type AppSettings, type NightAfter } from '../model/settings.ts';
 import { HOLD_STOP_FADE, type Session } from '../session/session.ts';
 import { h } from './dom.ts';
 import { t } from './i18n.ts';
@@ -42,6 +42,11 @@ const DOUBLE_MS = 330;
 const HOLD_MS = 2000;
 const MOVE_PX = 8;
 const STEP_PX = 18;
+
+/** R30: does the clock keep the screen on while nothing sounds? «Auto» only on reported charging. */
+export function keepsClock(after: NightAfter, charging: boolean | null): boolean {
+  return after === 'keep' || (after === 'auto' && charging === true);
+}
 
 export class NightClock {
   private el: HTMLElement | null = null;
@@ -182,16 +187,23 @@ export class NightClock {
     if (s.state === this.lastState) return;
     const was = this.lastState;
     this.lastState = s.state;
-    if (s.state === 'ended' && (was === 'playing' || was === 'paused' || was === 'interrupted')) void this.afterEnd();
+    if (s.state === 'ended' && (was === 'playing' || was === 'paused' || was === 'interrupted')) void this.silent('night-end');
+    // No sound for now (a pause from the lock screen, headphones in the case,
+    // a call): the clock follows «After the timer» instead of lighting a
+    // silent room all night (iPhone, 20.12.2026). Back to playing: held again.
+    else if ((s.state === 'paused' || s.state === 'interrupted') && was === 'playing') void this.silent('night-pause');
+    else if (s.state === 'playing' && (was === 'paused' || was === 'interrupted')) void this.host.keeper.keep(true, 'night-resume');
   }
 
   /** R30: after the timer — allow locking, keep the clock, or keep it only on confirmed charging. */
-  private async afterEnd(): Promise<void> {
+  private async silent(ev: 'night-end' | 'night-pause'): Promise<void> {
     const after = this.host.settings().night.after;
     const power = after === 'auto' ? await charging() : null;
-    const keep = after === 'keep' || (after === 'auto' && power === true);
-    this.host.journal.add('night-end', { after, charging: power, keep });
-    if (!keep) await this.host.keeper.keep(false, 'night-end');
+    const keep = keepsClock(after, power);
+    // The sound may have come back while charging() was answering.
+    if (ev === 'night-pause' && this.host.session.state === 'playing') return;
+    this.host.journal.add(ev, { after, charging: power, keep });
+    if (!keep) await this.host.keeper.keep(false, ev);
   }
 
   private act(what: string): void {

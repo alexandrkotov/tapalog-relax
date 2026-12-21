@@ -11,7 +11,7 @@ import { defaultTimer } from '../src/model/recipe.ts';
 import { cleanSettings, clockPercent, CLOCK_STEPS, defaultSettings } from '../src/model/settings.ts';
 import { Journal, MemoryStore } from '../src/platform/journal.ts';
 import { CALL_RESUME_FADE, Session, type EnginePort, type SessionInput } from '../src/session/session.ts';
-import { clockText, digitOpacity } from '../src/ui/night.ts';
+import { clockText, digitOpacity, keepsClock } from '../src/ui/night.ts';
 import { forest } from './helpers.ts';
 
 describe('T20 · clock brightness scale (R31)', () => {
@@ -43,6 +43,17 @@ describe('T20 · clock brightness scale (R31)', () => {
     expect(c.night.bg).toBe(0);
     expect(c.night.after).toBe('auto');
     expect(c.night.gestures).toEqual({ double: true, vertical: true, horizontal: true, hold: false });
+  });
+});
+
+describe('R30 · the clock and the screen while nothing sounds', () => {
+  // After the timer, and since 20.12.2026 also on a pause or an interruption.
+  test('«Keep the clock» keeps it; «Allow locking» lets go; «Auto» keeps only on reported charging', () => {
+    expect(keepsClock('keep', null)).toBe(true);
+    expect(keepsClock('lock', true)).toBe(false);
+    expect(keepsClock('auto', null)).toBe(false);
+    expect(keepsClock('auto', false)).toBe(false);
+    expect(keepsClock('auto', true)).toBe(true);
   });
 });
 

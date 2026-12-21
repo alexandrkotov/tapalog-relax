@@ -13,7 +13,8 @@ class FakeEngine implements EnginePort {
   started: { runId: number; plan: Plan; mix: MixLevels; master: number }[] = [];
   release: () => void = () => {};
   gate: Promise<void> = Promise.resolve();
-  unlock() { this.calls.push('unlock'); }
+  renew = false;
+  unlock(fresh?: boolean) { this.calls.push(fresh ? 'unlock-fresh' : 'unlock'); return !!fresh && this.renew; }
   prepare() { this.calls.push('prepare'); return this.gate; }
   start(runId: number, plan: Plan, mix: MixLevels, master: number) { this.calls.push('start'); this.started.push({ runId, plan, mix, master }); }
   mixes: { mix: MixLevels; glide: number }[] = [];
@@ -66,9 +67,21 @@ describe('Session transport', () => {
     const s = make();
     await s.toggle();
     expect(s.state).toBe('playing');
-    expect(engine.calls.slice(0, 3)).toEqual(['unlock', 'prepare', 'start']);
+    expect(engine.calls.slice(0, 3)).toEqual(['unlock-fresh', 'prepare', 'start']);
     expect(engine.started[0].plan).toEqual(makePlan(300));
     expect(engine.started[0].mix).toEqual({ ...silentMix(), forest: 1, rain: 0.5 });
+  });
+  test('a new session asks for a fresh context; pause and resume keep the running one (iPhone, 20.12.2026)', async () => {
+    const s = make();
+    await s.toggle();
+    s.pause('user');
+    s.resume();
+    expect(engine.calls.filter(c => c.startsWith('unlock'))).toEqual(['unlock-fresh', 'unlock']);
+    s.stop();
+    engine.renew = true;
+    await s.toggle();
+    expect(engine.calls.filter(c => c.startsWith('unlock')).at(-1)).toBe('unlock-fresh');
+    expect(journal.all().filter(e => e.ev === 'context-renewed').map(e => e.data)).toEqual([{ runId: 2 }]);
   });
   test('a silent mix does not start', async () => {
     settings.mix = silentMix();

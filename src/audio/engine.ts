@@ -70,11 +70,21 @@ export class AudioEngine {
   /**
    * Must run synchronously inside the user's tap (iOS audio unlock).
    * Creates or resumes the context and, in stream mode, starts the element.
+   * fresh: a new session. A context left suspended since the last one is
+   * replaced, not woken: on the iPhone (20.12.2026) a call taken on the
+   * speaker after a session had ended left the woken context «running» but
+   * silent until the app was restarted. Returns true when it was replaced.
    */
-  unlock(): void {
+  unlock(fresh = false): boolean {
     const session = (navigator as Navigator & { audioSession?: AudioSessionLike }).audioSession;
     if (session) {
       try { session.type = 'playback'; } catch { /* reported via info() */ }
+    }
+    let renewed = false;
+    // Never while a load is still running on it.
+    if (fresh && this.ctx && this.ctx.state !== 'running' && (this.node || !this.loading)) {
+      this.drop();
+      renewed = true;
     }
     if (!this.ctx) {
       try {
@@ -99,6 +109,20 @@ export class AudioEngine {
       }
       void this.element.play().catch(() => {});
     }
+    return renewed;
+  }
+
+  /** Forget the context and everything built on it; the next prepare() builds anew. */
+  private drop(): void {
+    const ctx = this.ctx!;
+    ctx.onstatechange = null;
+    this.node?.disconnect();
+    this.node = null;
+    this.loading = null;
+    this.forestLoaded = false;
+    if (this.element) this.element.srcObject = null;
+    this.ctx = null;
+    void ctx.close().catch(() => {});
   }
 
   /** Load worklet and forest once. Safe to await repeatedly. */

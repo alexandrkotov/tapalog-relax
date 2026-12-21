@@ -36,7 +36,8 @@ export type EndReason = 'timer' | 'user' | 'error';
 export type InterruptKind = 'call' | 'output' | 'other';
 
 export interface EnginePort {
-  unlock(): void;
+  /** fresh: a new session (see AudioEngine.unlock); true when the context was replaced. */
+  unlock(fresh?: boolean): boolean | void;
   prepare(): Promise<void>;
   start(runId: number, plan: Plan, mix: MixLevels, master: number, speed?: number, balance?: boolean): void;
   setMix(mix: MixLevels, glide?: number): void;
@@ -153,7 +154,7 @@ export class Session {
     this.set('preparing');
     this.cancelIdle();
     try {
-      this.engine.unlock();
+      if (this.engine.unlock(true)) this.journal.add('context-renewed', { runId });
       await this.engine.prepare();
     } catch (error) {
       if (runId !== this.runId) return;

@@ -318,6 +318,16 @@ async function nightSmoke(name) {
     await double();
     const again = await seen('start-night');
     step('double tap after the end: Sleep again, 30 min, half the master', again.data.minutes === 30 && again.data.plan.attack === 30 && again.data.played === 30, 'played ' + again.data.played + '%');
+    // After the end the context is suspended: a new session builds a fresh
+    // one (silence after a call on the iPhone, 20.12.2026) and it sounds.
+    const fresh = await page.waitForFunction(() => {
+      const j = JSON.parse(localStorage.getItem('tr.journal.v1') || '[]');
+      const at = j.map(e => e.ev).lastIndexOf('start-night');
+      const after = j.slice(j.map(e => e.ev).lastIndexOf('context-renewed'));
+      return at >= 0 && j.slice(0, at).map(e => e.ev).lastIndexOf('context-renewed') > j.slice(0, at).map(e => e.ev).lastIndexOf('stop')
+        && after.some(e => e.ev === 'worklet-ready') && after.some(e => e.ev === 'tick' && e.data.peak > 0);
+    }, null, { timeout: 15000 }).then(() => true, () => false);
+    step('a new session after the end: fresh audio context, and it sounds', fresh);
     await page.waitForTimeout(400);
     await tap();
     await page.waitForSelector('#night .night-buttons:not([hidden]) [data-night="exit"]', { timeout: 3000 });
