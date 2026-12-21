@@ -8,7 +8,7 @@ import { createVoice, SOURCES, type ExtraId, type SourceId } from '../src/audio/
 import { cleanRecipe, mixOf } from '../src/model/recipe.ts';
 import { DICTS } from '../src/ui/i18n.ts';
 import { forest } from './helpers.ts';
-import { band, loudness, spectrum } from './spectrum.ts';
+import { band, FFT, loudness, spectrum } from './spectrum.ts';
 
 const NOISES = ['white', 'pink', 'brown', 'green'] as const;
 const NEW = ['fan', ...NOISES] as const;
@@ -22,6 +22,14 @@ function voice(id: ExtraId, seconds: number, seed = 42): [Float32Array, Float32A
 const octaves = (id: ExtraId) => {
   const s = spectrum(voice(id, 40)[0]);
   return [125, 250, 500, 1000, 2000, 4000].map(f => band(s, f, 2 * f));
+};
+const play = (mix: Partial<MixLevels>, balance = true) => {
+  const c = new EngineCore(seeded(3), forest(), 11);
+  c.start(1, makePlan(3600), { ...silentMix(), ...mix }, 1, 1, balance);
+  const n = RATE * 30, l = new Float32Array(n), r = new Float32Array(n);
+  c.render(l, r, RATE * 12);
+  c.render(l, r, n);
+  return { l, r };
 };
 const steps = (o: number[]) => o.slice(1).map((x, i) => x - o[i]);
 
@@ -45,7 +53,8 @@ describe('R52 · colour of the noise', () => {
     expect(d(2000)).toBeGreaterThan(d(8000));
   });
   test('no loop: later stretches do not repeat the first one, and the level holds', () => {
-    for (const id of NEW) {
+    // The fan's motor is periodic by nature, its air is noise like these.
+    for (const id of NOISES) {
       const [l] = voice(id, 60);
       const n = RATE * 2;
       let power = 0;
@@ -71,15 +80,46 @@ describe('R53 · fan', () => {
   });
 });
 
+describe('heard on a phone speaker (iPhone, 21.12.2026)', () => {
+  test('fan: a motor hum above the noise, also at 300–600 Hz', () => {
+    const s = spectrum(voice('fan', 40)[0]);
+    for (const f of [216, 324, 432, 540]) {
+      const c = Math.round(f * FFT / RATE);
+      let tone = 0, near = 0;
+      for (let k = -2; k <= 2; k++) { tone += s[c + k]; near += s[c + k - 7]; }
+      expect(10 * Math.log10(tone / near), f + ' Hz').toBeGreaterThan(6);
+    }
+  });
+  test('fan: no swells, unlike the surf', () => {
+    const [l] = voice('fan', 40);
+    const half = RATE / 2, lv: number[] = [];
+    for (let at = 0; at + half <= l.length; at += half) {
+      let p = 0;
+      for (let i = 0; i < half; i++) p += l[at + i] ** 2;
+      lv.push(10 * Math.log10(p / half));
+    }
+    expect(Math.max(...lv) - Math.min(...lv)).toBeLessThan(2);
+  });
+  test('every sound at its library level, above 300 Hz: not more than 6 dB under rain', () => {
+    const above = (id: SourceId) => band(spectrum(play({ [id]: SOURCES[id].start / 100 }).l), 300, 11000);
+    const rain = above('rain');
+    for (const id of Object.keys(SOURCES) as SourceId[]) {
+      const x = above(id) - rain;
+      expect(x, `${id} ${x.toFixed(1)} dB`).toBeGreaterThan(-6);
+      expect(x, `${id} ${x.toFixed(1)} dB`).toBeLessThan(6);
+    }
+  });
+  test('fire: crackles are heard but never startle', () => {
+    const { l, r } = play({ fire: 1 });
+    let peak = 0;
+    for (let i = 0; i < l.length; i++) peak = Math.max(peak, Math.abs(l[i]), Math.abs(r[i]));
+    // The approved forest recording peaks at about 0.16 at its own level.
+    expect(peak).toBeGreaterThan(0.05);
+    expect(peak).toBeLessThan(0.35);
+  });
+});
+
 describe('levels', () => {
-  const play = (mix: Partial<MixLevels>, balance = true) => {
-    const c = new EngineCore(seeded(3), forest(), 11);
-    c.start(1, makePlan(3600), { ...silentMix(), ...mix }, 1, 1, balance);
-    const n = RATE * 30, l = new Float32Array(n), r = new Float32Array(n);
-    c.render(l, r, RATE * 12);
-    c.render(l, r, n);
-    return { l, r };
-  };
   test('at the library level each is as loud as rain at 50 %, ±3 dB (A-weighted)', () => {
     const rain = loudness(spectrum(play({ rain: 0.5 }).l));
     for (const id of NEW) {

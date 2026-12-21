@@ -192,54 +192,67 @@ class Wind implements Voice {
   }
 }
 
-/** Fireplace: soft roar, hiss, crackles and an occasional pop. */
+/**
+ * Fireplace: a flickering body, a thin hiss, crackles and an occasional pop.
+ * The body sits at 300–600 Hz: the first version lived below 200 Hz, where a
+ * phone speaker is silent, and nobody heard it (Saša, 21.12.2026).
+ */
 class Fire implements Voice {
   left = 0;
   right = 0;
   private readonly r: () => number;
-  private readonly roar = new Svf(160, 0.7);
+  private readonly roar = new Svf(130, 0.7);
+  private readonly body = new Svf(420, 0.6);
   private readonly hiss = new Svf(3000, 0.6);
   private readonly flick: Drift;
-  private brown = 0;
-  private readonly sparks = Array.from({ length: 10 }, () => ({ on: false, amp: 0, decay: 0, pan: 0, f: new Svf(2000, 2) }));
+  private readonly glow: Drift;
+  /** Until when crackles come thick, frames; wood burns in bursts. */
+  private burst = 0;
+  private readonly sparks = Array.from({ length: 12 }, () => ({ on: false, amp: 0, rise: 0, decay: 0, pan: 0, f: new Svf(2000, 2) }));
   constructor(seed: number) {
     this.r = rng(seed);
-    this.flick = new Drift(this.r, 0.15, 0.35);
+    this.flick = new Drift(this.r, 0.09, 0.16);
+    this.glow = new Drift(this.r, 1.2, 3);
   }
   next(): void {
     const r = this.r;
-    this.brown = this.brown * 0.992 + (r() * 2 - 1) * 0.1;
-    this.roar.run(this.brown);
     const n = r() * 2 - 1;
-    this.hiss.run(n);
-    const base = this.roar.low * (0.7 + 0.6 * this.flick.next()) * 1.6 + this.hiss.band * 0.025;
+    this.roar.run(n);
+    this.body.run(n);
+    this.hiss.run(r() * 2 - 1);
+    const flame = (0.35 + 1.1 * this.flick.next()) * (0.7 + 0.6 * this.glow.next());
+    const base = (this.roar.low * 0.4 + this.body.band * 0.8) * flame + this.hiss.band * 0.05;
     let l = base, rr = base;
-    // Crackles come in small clusters, like burning wood.
-    const busy = r() < 0.0006 ? 6 : 1;
-    if (r() < busy * 7 / RATE) {
+    if (this.burst > 0) this.burst--;
+    else if (r() < 0.5 / RATE) this.burst = Math.round(RATE * (0.15 + 0.5 * r()));
+    if (r() < (this.burst > 0 ? 30 : 5) / RATE) {
       const s = this.sparks.find(x => !x.on);
       if (s) {
-        const pop = r() < 0.06;
+        const pop = r() < 0.05;
         s.on = true;
-        s.f.set(pop ? 700 + 500 * r() : 1800 + 3500 * r(), pop ? 1.5 : 2.5);
-        s.amp = pop ? 0.5 + 0.3 * r() : 0.15 + 0.35 * r() * r();
-        s.decay = Math.exp(-1 / (RATE * (pop ? 0.02 : 0.002 + 0.006 * r())));
+        s.f.set(pop ? 650 + 450 * r() : 1500 + 3000 * r(), pop ? 1.5 : 2.2);
+        // Capped, with a soft edge: a crackle must never startle a sleeper.
+        s.amp = pop ? 0.7 : 0.25 + 0.6 * r() * r();
+        s.rise = 0;
+        s.decay = Math.exp(-1 / (RATE * (pop ? 0.016 : 0.003 + 0.007 * r())));
         s.pan = 0.25 + 0.5 * r();
       }
     }
     for (const s of this.sparks) {
       if (!s.on) continue;
-      s.f.run((r() * 2 - 1) * s.amp);
-      const v = s.f.band * 1.4;
+      s.rise += (1 - s.rise) * 0.06;
+      s.f.run((r() * 2 - 1) * s.amp * s.rise);
+      const v = s.f.band * 0.7;
       l += v * (1 - s.pan) * 2;
       rr += v * s.pan * 2;
       s.amp *= s.decay;
       if (s.amp < 2e-4) s.on = false;
     }
-    this.left = l * 0.06;
-    this.right = rr * 0.06;
+    this.left = l * FIRE_GAIN;
+    this.right = rr * FIRE_GAIN;
   }
 }
+const FIRE_GAIN = 0.42;
 
 /** Night meadow: a few crickets chirping in their own rhythm. */
 class Crickets implements Voice {
@@ -370,46 +383,47 @@ class GreenNoise implements Voice {
   }
 }
 
-/** Room fan: steady moving air and a quiet motor hum, almost in the centre. */
+/**
+ * Room fan: an even motor hum with the blades beating through the air. The
+ * hum has harmonics up to 1 kHz, so a phone speaker plays it too; filtered
+ * noise alone was taken for the surf (Saša, 21.12.2026). Nothing drifts:
+ * slow swells are what makes surf.
+ */
 class Fan implements Voice {
   left = 0;
   right = 0;
   private readonly r: () => number;
-  private readonly body = new Svf(420, 0.6);
-  private readonly side = [new Svf(700, 0.6), new Svf(700, 0.6)];
-  private readonly air = new Svf(1800, 0.5);
-  private readonly sway: Drift;
-  private phase = 0;
-  constructor(seed: number) {
-    this.r = rng(seed);
-    this.sway = new Drift(this.r, 3, 6);
-  }
+  private readonly body = new Svf(520, 0.6);
+  private readonly side = [new Svf(900, 0.6), new Svf(900, 0.6)];
+  /** One turn of the shaft; four blades pass per turn. */
+  private turn = 0;
+  constructor(seed: number) { this.r = rng(seed); }
   next(): void {
     const r = this.r;
-    const n = r() * 2 - 1;
-    this.body.run(n);
-    this.air.run(n);
+    this.body.run(r() * 2 - 1);
     this.side[0].run(r() * 2 - 1);
     this.side[1].run(r() * 2 - 1);
-    // Slow and shallow: a real fan never quite holds its speed.
-    const s = this.sway.next();
-    this.phase += 2 * Math.PI * (117 + 0.6 * s) / RATE;
-    if (this.phase > 2 * Math.PI) this.phase -= 2 * Math.PI;
-    const hum = 0.02 * Math.sin(this.phase) + 0.012 * Math.sin(2 * this.phase) + 0.005 * Math.sin(3 * this.phase);
-    // Minus: above its corner the low-pass turns the phase over, a plus would
-    // cut a hole between the two bands.
-    const mid = (this.body.low - this.air.band * 0.2) * (0.96 + 0.08 * s) + hum;
-    this.left = (mid + this.side[0].low * 0.3) * GAIN.fan;
-    this.right = (mid + this.side[1].low * 0.3) * GAIN.fan;
+    this.turn += 27 / RATE;
+    if (this.turn >= 1) this.turn -= 1;
+    const w = 2 * Math.PI * this.turn;
+    let hum = 0;
+    for (let k = 0; k < FAN_HUM.length; k++) hum += FAN_HUM[k] * Math.sin(4 * (k + 1) * w + k * k);
+    // Each blade pushes a puff of air; one blade is slightly heavier.
+    const puff = (1 + 0.45 * Math.sin(4 * w)) * (1 + 0.12 * Math.sin(w));
+    const mid = this.body.low * 0.8 * puff + hum * (1 + 0.1 * Math.sin(w));
+    this.left = (mid + this.side[0].low * 0.22 * puff) * GAIN.fan;
+    this.right = (mid + this.side[1].low * 0.22 * puff) * GAIN.fan;
   }
 }
+/** 108 Hz and its harmonics. */
+const FAN_HUM = [0.09, 0.11, 0.09, 0.075, 0.055, 0.038, 0.025, 0.015, 0.009];
 
 /**
  * Loudness of the P4 voices. Matched by A-weighted level, not by plain power:
  * equal power would make white noise shout and brown noise vanish
  * (tests/noise.test.ts).
  */
-const GAIN = { white: 0.085, pink: 0.085, brown: 0.055, green: 0.5, fan: 0.75 };
+const GAIN = { white: 0.085, pink: 0.085, brown: 0.055, green: 0.5, fan: 0.6 };
 
 // Output gains of the P2 voices are calibrated so that each voice at its library start
 // level sits near P0 rain at 50 % (tests/sources.test.ts). Final levels need
