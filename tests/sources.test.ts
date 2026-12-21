@@ -4,7 +4,7 @@ import { EngineCore, PEAK_CEILING, SCENE_GLIDE_SECONDS } from '../src/audio/core
 import { makePlan } from '../src/audio/envelope.ts';
 import { NatureMix, RATE, seeded } from '../src/audio/nature.ts';
 import { silentMix, type MixLevels } from '../src/audio/protocol.ts';
-import { createVoice, EXTRA_SOURCES } from '../src/audio/sources.ts';
+import { createVoice, EXTRA_SOURCES, SOURCES } from '../src/audio/sources.ts';
 import { forest } from './helpers.ts';
 
 const loop = forest();
@@ -20,7 +20,7 @@ function rms(core: EngineCore, seconds: number): { rms: number; peak: number } {
   return { rms: Math.sqrt(sum / count), peak };
 }
 
-describe('P2 voices', () => {
+describe('Synthesised voices', () => {
   for (const id of EXTRA_SOURCES) {
     test(id + ': finite, bounded, centred and not silent', () => {
       const v = createVoice(id, 42);
@@ -29,10 +29,10 @@ describe('P2 voices', () => {
       for (let i = 0; i < n; i++) {
         v.next();
         for (const x of [v.left, v.right]) {
-          expect(Number.isFinite(x)).toBe(true);
           sum += x; sq += x * x; peak = Math.max(peak, Math.abs(x));
         }
       }
+      expect(Number.isFinite(sq)).toBe(true); // one NaN or infinity would stay in the sum
       const rmsV = Math.sqrt(sq / (2 * n));
       expect(Math.abs(sum / (2 * n))).toBeLessThan(0.01);
       expect(rmsV).toBeGreaterThan(0.005);
@@ -40,14 +40,13 @@ describe('P2 voices', () => {
     });
   }
 
-  test('each P2 source at its library level sits within 9 dB of P0 rain at 50 %', () => {
+  test('each source at its library level sits within 9 dB of P0 rain at 50 %', () => {
     const ref = new EngineCore(seeded(3), loop, 11);
     ref.start(1, makePlan(120), mix({ rain: 0.5 }), 1);
     const rain = rms(ref, 20).rms;
-    const levels = { stream: 0.6, wind: 0.35, fire: 0.7, crickets: 0.45 } as const;
     for (const id of EXTRA_SOURCES) {
       const c = new EngineCore(seeded(3), loop, 11);
-      c.start(1, makePlan(120), mix({ [id]: levels[id] }), 1);
+      c.start(1, makePlan(120), mix({ [id]: SOURCES[id].start / 100 }), 1);
       const db = 20 * Math.log10(rms(c, 20).rms / rain);
       expect(Math.abs(db), id + ' ' + db.toFixed(1) + ' dB').toBeLessThan(9);
     }

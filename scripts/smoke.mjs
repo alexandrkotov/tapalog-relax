@@ -183,6 +183,20 @@ async function run(name, mode) {
     const stop = await waitFor(page, 'stop');
     step('stop logs the peak', stop.data.peak > 0 && stop.data.limited !== undefined, 'peak=' + stop.data.peak);
 
+    // R52, R55, R56: noise from the library while the browser is offline.
+    await page.click('.dock [data-act="go"][data-to="library"]');
+    await page.waitForSelector('.view[data-screen="library"]');
+    const names = await page.$$eval('.soundtile b', n => n.map(x => x.textContent));
+    const perRow = await page.$$eval('.soundtile', n => n.filter(x => x.offsetTop === n[0].offsetTop).length);
+    step('library: twelve sounds, three in a row', names.length === 12 && perRow === 3, names.join(', '));
+    step('the note says what is heard, the licence is in the details', !(await text('.soundtile[data-src="forest"] .mini')).includes('CC0') && (await page.textContent('.origin')).includes('CC0'));
+    await page.click('[data-act="cat"][data-cat="noise"]');
+    step('category «Шум»: four noises', (await page.$$('.soundtile')).length === 4);
+    await page.click('.soundtile[data-src="pink"]');
+    step('pink noise joins the composition', (await page.getAttribute('.soundtile[data-src="pink"]', 'aria-pressed')) === 'true');
+    await page.click('.bar [data-act="go"][data-to="player"][aria-label]:last-child');
+    await page.waitForSelector('.view[data-screen="player"]');
+    step('player lists it', (await text('.layers')).includes('Розовый шум'), await text('.layers'));
     await go('settings');
     step('set size in megabytes of the language', (await page.textContent('.view')).includes('МБ'));
     await page.click('[data-act="balance"]');
@@ -192,7 +206,7 @@ async function run(name, mode) {
     await page.click('[data-act="lang"][data-lang="uk"]');
     const uk = await text('.bar h2');
     await page.click('[data-act="lang"][data-lang="en"]');
-    step('language switch uk / en', uk === 'Налаштування' && (await text('.bar h2')) === 'Settings' && (await page.textContent('.view')).includes('P3-'));
+    step('language switch uk / en', uk === 'Налаштування' && (await text('.bar h2')) === 'Settings' && (await page.textContent('.view')).includes('P4-'));
     step('no page errors', errors.length === 0, errors.join(' | '));
   } catch (error) {
     step('exception', false, String(error).split('\n').slice(0, 6).join(' / '));

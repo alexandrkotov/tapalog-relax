@@ -2,11 +2,13 @@
 
 An iPhone-first, offline nature sound mixer for falling asleep. Choose a scene, press Play, lock the phone and let the sound fade gently to silence. Free, with no account, ads, paywalls or subscriptions.
 
-## Current stage · P3 night beta
+## Current stage · P4 living scenes, in progress
 
 The app is an installable web app (TypeScript + Vite). Sound is rendered live in an AudioWorklet. P1 proved it plays on a locked iPhone. P2 added six scenes, seven sound sources, a mixer with drafts, compare and undo, a library, a collection, the sleep timer, four interface languages and an offline set that can restore missing files.
 
-P3 is the closed-beta build for the night:
+P4 has begun with new sounds: white, pink, brown and green noise and a room fan, all synthesised on the device with no files and no loop. The library shows its twelve sounds three in a row.
+
+P3 was the closed-beta build for the night:
 
 - three night modes: auto-lock, night clock, clock on the dimmed scene;
 - the clock shows hours and minutes in dark red, amber, muted green or warm white, at 20 brightness steps (0–10 % by 1, then 20–100 % by 10), with a slow drift;
@@ -15,7 +17,7 @@ P3 is the closed-beta build for the night:
 - the screen is kept on while the clock is shown, with a choice for after the timer;
 - after a call the sound may come back over 5 seconds; removed headphones always need a tap.
 
-The clock lives in the app while the screen is on: iOS does not show it over the lock screen. Scene backgrounds and four of the sounds are temporary.
+The clock lives in the app while the screen is on: iOS does not show it over the lock screen. Scene backgrounds and four of the sounds (stream, wind, fire, crickets) are temporary.
 
 ## Layout
 
@@ -26,7 +28,7 @@ The clock lives in the app while the screen is on: iOS does not show it over the
 | `src/model/` | Recipes, scenes, collection with drafts and undo, IndexedDB storage, app settings |
 | `src/platform/` | Journal, offline/service worker, page and device events |
 | `src/ui/`, `src/main.ts` | Interface, texts in four languages, scene art |
-| `tests/` | Vitest suites (P0 parity, sources, collection, night, T03, T06–T09, T12, T13, T17, T20) |
+| `tests/` | Vitest suites (P0 parity, sources, noise, collection, night, T03, T06–T09, T12, T13, T17, T20) |
 | `scripts/` | iPhone HTTPS server and certificates, browser smoke test, icon generator |
 | `p0/` | Original P0 prototype, kept unchanged as the sound reference |
 

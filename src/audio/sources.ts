@@ -1,21 +1,24 @@
-// Sound sources beyond the P0 trio (P2). All are synthesised block by block
-// on the audio thread from their own random generators, so adding them never
-// changes the approved P0 rain / surf / forest samples (tests/nature.test.ts).
+// Sound sources beyond the P0 trio. All are synthesised block by block on the
+// audio thread from their own random generators, so adding them never changes
+// the approved P0 rain / surf / forest samples (tests/nature.test.ts).
 //
-// These voices are temporary placeholders written for this project (see
-// docs/ASSETS.md). Recorded material replaces them once its rights are
-// confirmed; the ids and the mixer stay the same.
+// Stream, wind, fire and crickets (P2) are placeholders written for this
+// project: recorded material may replace them once its rights are confirmed;
+// the ids and the mixer stay the same. The coloured noises and the fan (P4,
+// R52, R53) are meant to stay synthetic: no file, no loop, no seam.
 
 import { RATE } from './nature.ts';
 
-export const SOURCE_IDS = ['forest', 'rain', 'ocean', 'stream', 'wind', 'fire', 'crickets'] as const;
+export const SOURCE_IDS = ['forest', 'rain', 'ocean', 'stream', 'wind', 'fire', 'crickets', 'fan', 'white', 'pink', 'brown', 'green'] as const;
 export type SourceId = (typeof SOURCE_IDS)[number];
 /** Sources rendered by the P0 code, in P0's own order. */
 export const P0_SOURCES: readonly SourceId[] = ['forest', 'rain', 'ocean'];
-export const EXTRA_SOURCES = ['stream', 'wind', 'fire', 'crickets'] as const;
+// New voices go to the end: the position picks each voice's random seed.
+export const EXTRA_SOURCES = ['stream', 'wind', 'fire', 'crickets', 'fan', 'white', 'pink', 'brown', 'green'] as const;
 export type ExtraId = (typeof EXTRA_SOURCES)[number];
 
-export type Category = 'water' | 'forest' | 'cozy';
+export type Category = 'water' | 'forest' | 'cozy' | 'noise';
+export const CATEGORIES: readonly Category[] = ['water', 'forest', 'cozy', 'noise'];
 
 export interface SourceInfo {
   id: SourceId;
@@ -32,6 +35,11 @@ export const SOURCES: Record<SourceId, SourceInfo> = {
   wind: { id: 'wind', categories: ['forest'], start: 35 },
   fire: { id: 'fire', categories: ['cozy'], start: 70 },
   crickets: { id: 'crickets', categories: ['forest'], start: 45 },
+  fan: { id: 'fan', categories: ['cozy'], start: 50 },
+  white: { id: 'white', categories: ['noise'], start: 50 },
+  pink: { id: 'pink', categories: ['noise'], start: 50 },
+  brown: { id: 'brown', categories: ['noise'], start: 50 },
+  green: { id: 'green', categories: ['noise'], start: 50 },
 };
 
 export function isSourceId(x: unknown): x is SourceId {
@@ -278,7 +286,132 @@ class Crickets implements Voice {
   }
 }
 
-// Output gains above are calibrated so that each voice at its library start
+/** One-pole coefficient: the pole or zero that sits at freq. */
+const pole = (freq: number) => Math.exp(-2 * Math.PI * freq / RATE);
+
+/** −3 dB per octave: poles two octaves apart with a zero between each pair. */
+class PinkFilter {
+  private readonly p = [20, 80, 320, 1280, 5120].map(pole);
+  private readonly z = [40, 160, 640, 2560, 10240].map(pole);
+  private readonly x = [0, 0, 0, 0, 0];
+  private readonly y = [0, 0, 0, 0, 0];
+  run(v: number): number {
+    const { p, z, x, y } = this;
+    for (let k = 0; k < p.length; k++) {
+      const out = v - z[k] * x[k] + p[k] * y[k];
+      x[k] = v;
+      v = y[k] = out;
+    }
+    return v;
+  }
+}
+
+/** White noise: equal power at every frequency, the channels independent. */
+class WhiteNoise implements Voice {
+  left = 0;
+  right = 0;
+  private readonly r: () => number;
+  constructor(seed: number) { this.r = rng(seed); }
+  next(): void {
+    this.left = (this.r() * 2 - 1) * GAIN.white;
+    this.right = (this.r() * 2 - 1) * GAIN.white;
+  }
+}
+
+/** Pink noise: softer on top, like steady rain far away. */
+class PinkNoise implements Voice {
+  left = 0;
+  right = 0;
+  private readonly r: () => number;
+  private readonly f = [new PinkFilter(), new PinkFilter()];
+  constructor(seed: number) { this.r = rng(seed); }
+  next(): void {
+    this.left = this.f[0].run(this.r() * 2 - 1) * GAIN.pink;
+    this.right = this.f[1].run(this.r() * 2 - 1) * GAIN.pink;
+  }
+}
+
+/**
+ * Brown noise: −6 dB per octave above 60 Hz. Below that it is held back: no
+ * phone or earphone plays it, and it would only eat the headroom.
+ */
+class BrownNoise implements Voice {
+  left = 0;
+  right = 0;
+  private readonly r: () => number;
+  private readonly p = pole(60);
+  private readonly h = 1 - pole(25);
+  private readonly y = [0, 0];
+  private readonly dc = [0, 0];
+  constructor(seed: number) { this.r = rng(seed); }
+  private run(c: number): number {
+    const y = this.y[c] = this.y[c] * this.p + (this.r() * 2 - 1);
+    this.dc[c] += (y - this.dc[c]) * this.h;
+    return (y - this.dc[c]) * GAIN.brown;
+  }
+  next(): void {
+    this.left = this.run(0);
+    this.right = this.run(1);
+  }
+}
+
+/** Green noise: a broad band around 500 Hz, like a waterfall behind trees. */
+class GreenNoise implements Voice {
+  left = 0;
+  right = 0;
+  private readonly r: () => number;
+  private readonly f = [new Svf(500, 0.6), new Svf(500, 0.6)];
+  constructor(seed: number) { this.r = rng(seed); }
+  next(): void {
+    this.f[0].run(this.r() * 2 - 1);
+    this.f[1].run(this.r() * 2 - 1);
+    this.left = this.f[0].band * GAIN.green;
+    this.right = this.f[1].band * GAIN.green;
+  }
+}
+
+/** Room fan: steady moving air and a quiet motor hum, almost in the centre. */
+class Fan implements Voice {
+  left = 0;
+  right = 0;
+  private readonly r: () => number;
+  private readonly body = new Svf(420, 0.6);
+  private readonly side = [new Svf(700, 0.6), new Svf(700, 0.6)];
+  private readonly air = new Svf(1800, 0.5);
+  private readonly sway: Drift;
+  private phase = 0;
+  constructor(seed: number) {
+    this.r = rng(seed);
+    this.sway = new Drift(this.r, 3, 6);
+  }
+  next(): void {
+    const r = this.r;
+    const n = r() * 2 - 1;
+    this.body.run(n);
+    this.air.run(n);
+    this.side[0].run(r() * 2 - 1);
+    this.side[1].run(r() * 2 - 1);
+    // Slow and shallow: a real fan never quite holds its speed.
+    const s = this.sway.next();
+    this.phase += 2 * Math.PI * (117 + 0.6 * s) / RATE;
+    if (this.phase > 2 * Math.PI) this.phase -= 2 * Math.PI;
+    const hum = 0.02 * Math.sin(this.phase) + 0.012 * Math.sin(2 * this.phase) + 0.005 * Math.sin(3 * this.phase);
+    // Minus: above its corner the low-pass turns the phase over, a plus would
+    // cut a hole between the two bands.
+    const mid = (this.body.low - this.air.band * 0.2) * (0.96 + 0.08 * s) + hum;
+    this.left = (mid + this.side[0].low * 0.3) * GAIN.fan;
+    this.right = (mid + this.side[1].low * 0.3) * GAIN.fan;
+  }
+}
+
+/**
+ * Loudness of the P4 voices. Matched by A-weighted level, not by plain power:
+ * equal power would make white noise shout and brown noise vanish
+ * (tests/noise.test.ts).
+ */
+const GAIN = { white: 0.085, pink: 0.085, brown: 0.055, green: 0.5, fan: 0.75 };
+
+// Output gains of the P2 voices are calibrated so that each voice at its library start
 // level sits near P0 rain at 50 % (tests/sources.test.ts). Final levels need
 // listening (R03, spec §09).
 
@@ -288,5 +421,10 @@ export function createVoice(id: ExtraId, seed: number): Voice {
     case 'wind': return new Wind(seed);
     case 'fire': return new Fire(seed);
     case 'crickets': return new Crickets(seed);
+    case 'fan': return new Fan(seed);
+    case 'white': return new WhiteNoise(seed);
+    case 'pink': return new PinkNoise(seed);
+    case 'brown': return new BrownNoise(seed);
+    case 'green': return new GreenNoise(seed);
   }
 }

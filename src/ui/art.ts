@@ -89,6 +89,8 @@ const ICONS: Record<string, string> = {
   wind: 'M3 8H15A3 3 0 1 0 12 5M3 12H19A3 3 0 1 1 16 15M3 16H11',
   fire: 'M12 2Q23 14 17 19Q10 25 5 16Q3 12 8 8L9 13Q13 9 12 2Z',
   crickets: 'M12 20V10M8 6Q12 2 16 6M6 10Q12 4 18 10M9 14H15',
+  noise: 'M3 11V13M6.5 8V16M10 5V19M13.5 9V15M17 6V18M20.5 10V14',
+  fan: 'M12 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3M12 10.5Q9.5 4 13.5 3Q16.5 5 12 10.5M13.4 12.6Q20 13.6 19.3 17.6Q16 19 13.4 12.6M10.6 12.6Q6.6 18 3.8 15.2Q4 11.6 10.6 12.6',
   play: 'M7 4L20 12 7 20Z', pause: 'M8 5V19M16 5V19', plus: 'M12 4V20M4 12H20', check: 'M4 12L9 17 20 6',
   x: 'M6 6L18 18M18 6L6 18', back: 'M15 5L8 12L15 19', next: 'M9 5L16 12 9 19',
   mix: 'M5 3V9M5 14V21M12 3V14M12 19V21M19 3V6M19 11V21M2 10H8M9 15H15M16 7H22',
@@ -108,4 +110,8 @@ export function icon(name: string, filled = false): string {
   return `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${ICONS[name] ?? ''}"${filled ? ' fill="currentColor"' : ''}/></svg>`;
 }
 
-export const sourceIcon = (id: SourceId) => icon(id);
+export const sourceIcon = (id: SourceId) => icon(ICONS[id] ? id : 'noise');
+
+/** Icon tint: every noise wears its own colour (R52). */
+const TINTS: Partial<Record<SourceId, string>> = { fire: '#ffb27a', fan: '#b9c8f2', white: '#e6eef3', pink: '#f2a9c6', brown: '#d2a27a', green: '#8fdcaa' };
+export const sourceTint = (id: SourceId) => TINTS[id] ?? '#8cdbd3';

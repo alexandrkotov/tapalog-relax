@@ -86,7 +86,7 @@ h3{margin:8px 2px 0;font-size:13px;letter-spacing:.12em;text-transform:uppercase
 .track .toggle[aria-pressed=true]{background:#bcf4d6;color:#123c30;border-color:#bcf4d6}
 .track .name{text-align:left;background:none;border:0;padding:6px 0;font-weight:600;display:block}
 .track .name .mini{font-weight:400}
-.srcicon .ic{width:18px;height:18px;margin:-3px 6px 0 0;color:#8cdbd3}
+.srcicon .ic{width:18px;height:18px;margin:-3px 6px 0 0;color:var(--c)}
 .track.selected{border-color:#b5f3cd}
 .track .pct{font-size:14px;font-variant-numeric:tabular-nums;color:#bcdfdd;min-width:48px;text-align:right}
 .track.off .pct,.track.off .name{color:#8aa6b6}
@@ -101,16 +101,20 @@ input[type=range]{width:100%;min-width:0;margin:0;height:40px;accent-color:#8cdb
 
 /* Library */
 .scroll{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
-.tiles.square{grid-template-columns:1fr 1fr}
-.soundtile{position:relative;aspect-ratio:1;border-radius:20px;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;gap:2px;text-align:left;background:#0e2230b3;padding:12px}
+.soundgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.soundtile{position:relative;border-radius:18px;display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center;background:#0e2230b3;padding:12px 6px 9px}
 .soundtile.chosen{border-color:#bcf4d6;background:#16403acc}
-.soundtile .mark{position:absolute;top:10px;right:10px;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:#ffffff1c}
+.soundtile .mark{position:absolute;top:6px;right:6px;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:#ffffff1c}
 .soundtile.chosen .mark{background:#bcf4d6;color:#123c30}
-.soundtile .mark .ic{width:16px;height:16px}
-.big-ic .ic{width:34px;height:34px;color:#8cdbd3;margin-bottom:auto}
-.soundtile .big-ic{margin-bottom:auto}
-/* Two lines kept for the note so names line up whatever the note length. */
-.soundtile>.mini{min-height:2.8em;line-height:1.4}
+.soundtile .mark .ic{width:12px;height:12px}
+.orb{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;background:#ffffff12;background:color-mix(in srgb,var(--c) 18%,transparent);color:var(--c)}
+.orb .ic{width:24px;height:24px}
+/* Two lines kept for the name's note, so the rows line up whatever its length. */
+.soundtile b{font-size:14px;line-height:1.2;max-width:100%;overflow-wrap:break-word}
+.soundtile .mini{font-size:12px;line-height:1.25;min-height:2.5em;max-width:100%;overflow-wrap:break-word;text-wrap:balance}
+@media (max-width:350px){.soundgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.origin summary{min-height:44px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.origin p{margin:0 0 8px}
 
 /* Timer */
 label.field{display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px;min-height:48px}

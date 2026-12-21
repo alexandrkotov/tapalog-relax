@@ -3,7 +3,7 @@
 import './ui/styles.css';
 import { AudioEngine, type OutputMode } from './audio/engine.ts';
 import { FADE_TYPES, fadeCurve, gainAt, type Plan } from './audio/envelope.ts';
-import { SOURCE_IDS, SOURCES, type Category, type SourceId } from './audio/sources.ts';
+import { CATEGORIES, SOURCE_IDS, SOURCES, type Category, type SourceId } from './audio/sources.ts';
 import { builtinId, Collection } from './model/collection.ts';
 import { ATTACKS, audible, DURATIONS, mixOf, type Recipe } from './model/recipe.ts';
 import { IdbRepository, MemoryRepository, type Repository } from './model/repository.ts';
@@ -15,7 +15,7 @@ import { deviceFacts, setNowPlaying, standalone, watchPlatform } from './platfor
 import { planFor, Session, type SessionInput } from './session/session.ts';
 import { ScreenKeeper } from './platform/wakelock.ts';
 import { clockText, digitOpacity, NightClock } from './ui/night.ts';
-import { icon, sceneArt, sourceIcon } from './ui/art.ts';
+import { icon, sceneArt, sourceIcon, sourceTint } from './ui/art.ts';
 import { $, clock, escape, h } from './ui/dom.ts';
 import { DICTS, lang, sceneName, setLang, sourceName, sourceNote, t, type MessageKey } from './ui/i18n.ts';
 
@@ -391,7 +391,7 @@ function mixerHtml(): string {
     return `<div class="track glass ${l.source === sel ? 'selected' : ''} ${l.on ? '' : 'off'}">
       <div class="head">
        <button class="toggle" data-act="toggle" data-src="${l.source}" aria-pressed="${l.on}" aria-label="${t(l.on ? 'mixer.on' : 'mixer.offLabel', { name })}">${icon(l.on ? 'check' : 'plus')}</button>
-       <button class="name" data-act="select" data-src="${l.source}" aria-expanded="${l.source === sel}"><span class="srcicon">${sourceIcon(l.source)}</span>${name}<br><span class="mini">${sourceNote(l.source)}</span></button>
+       <button class="name" data-act="select" data-src="${l.source}" aria-expanded="${l.source === sel}"><span class="srcicon" style="--c:${sourceTint(l.source)}">${sourceIcon(l.source)}</span>${name}<br><span class="mini">${sourceNote(l.source)}</span></button>
        <span class="pct" id="pct-${l.source}">${l.on ? l.level + '%' : t('mixer.off')}</span>
       </div>
       ${l.source === sel ? `<input type="range" min="0" max="100" value="${l.level}" data-level="${l.source}" aria-label="${t('mixer.level', { name })}" aria-valuetext="${l.level}%">` : ''}
@@ -417,16 +417,17 @@ function mixerHtml(): string {
 
 function libraryHtml(): string {
   const r = current();
-  const cats: (Category | 'all')[] = ['all', 'water', 'forest', 'cozy'];
+  const cats: (Category | 'all')[] = ['all', ...CATEGORIES];
   const list = SOURCE_IDS.filter(id => category === 'all' || SOURCES[id].categories.includes(category));
   return head(t('library.title'), backTo === 'mixer' ? 'mixer' : 'player') +
     `<div class="scroll" role="tablist">${cats.map(c => `<button class="chip ${c === category ? 'on' : ''}" role="tab" aria-selected="${c === category}" data-act="cat" data-cat="${c}">${t(('cat.' + c) as MessageKey)}</button>`).join('')}</div>
     <p class="mini">${t('library.count', { n: r.layers.length })}</p>
-    <div class="tiles square">${list.map(id => {
+    <div class="soundgrid">${list.map(id => {
       const on = r.layers.some(l => l.source === id);
-      return `<button class="soundtile ${on ? 'chosen' : ''}" data-act="lib" data-src="${id}" aria-pressed="${on}" aria-label="${sourceName(id)}: ${on ? t('library.added') : t('library.add')}">
-        <span class="mark">${icon(on ? 'check' : 'plus')}</span><span class="big-ic">${sourceIcon(id)}</span><b>${sourceName(id)}</b><span class="mini">${sourceNote(id)}</span></button>`;
-    }).join('')}</div>`;
+      return `<button class="soundtile ${on ? 'chosen' : ''}" data-act="lib" data-src="${id}" style="--c:${sourceTint(id)}" aria-pressed="${on}" aria-label="${sourceName(id)}: ${on ? t('library.added') : t('library.add')}">
+        <span class="mark">${icon(on ? 'check' : 'plus')}</span><span class="orb">${sourceIcon(id)}</span><b>${sourceName(id)}</b><span class="mini">${sourceNote(id)}</span></button>`;
+    }).join('')}</div>
+    <details class="origin mini"><summary>${t('library.origin')}</summary><p>${t('library.origin.forest')}</p><p>${t('library.origin.synth')}</p></details>`;
 }
 
 function curveIcon(type: (typeof FADE_TYPES)[number]): string {

@@ -4,7 +4,7 @@ import { join, relative, sep } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 
 /** Development stage shown in the build id. */
-const STAGE = 'P3';
+const STAGE = 'P4';
 
 function buildId(): string {
   if (process.env.TR_BUILD) return process.env.TR_BUILD;
