@@ -7,10 +7,11 @@ import { CATEGORIES, SOURCE_IDS, SOURCES, type Category, type SourceId } from '.
 import { builtinId, Collection } from './model/collection.ts';
 import { EVERY_AUTO, EVERY_STEPS, GAP_CHOICES, gapOf, isEpisodic, type Every, type Gap } from './audio/episodes.ts';
 import { DYNAMICS, keeperOf, MARKS, sleepGain, type Dynamics } from './audio/sleep.ts';
-import { ALL_NIGHT, ATTACKS, audible, DURATIONS, gapsOf, mixOf, placesOf, type Recipe } from './model/recipe.ts';
+import { ALL_NIGHT, ATTACKS, audible, cloneRecipe, DURATIONS, gapsOf, mixOf, placesOf, sameRecipe, type Recipe } from './model/recipe.ts';
 import { IdbRepository, MemoryRepository, type Repository } from './model/repository.ts';
 import { quickExample } from './model/scenes.ts';
 import { BACKUP_MAX_BYTES, chosen, makeBackup, mergeSettings, planRestore, readBackup, type Backup, type PlanItem } from './model/backup.ts';
+import { readShare, shareFile, shareLink, type Shared } from './model/share.ts';
 import { cleanSettings, CLOCK_COLORS, CLOCK_STEPS, clockPercent, detectLang, GESTURES, LANGS, NIGHT_AFTER, NIGHT_MODES, SETTINGS_META, type AppSettings, type Gesture, type NightAfter, type NightMode } from './model/settings.ts';
 import { Journal } from './platform/journal.ts';
 import { setupOffline, type BuildManifest, type OfflineControl, type OfflineState } from './platform/offline.ts';
@@ -218,6 +219,9 @@ async function boot(): Promise<void> {
   session.onChange(() => { if (session.state !== idleState) { idleState = session.state; armIdle(); } });
   render();
   armIdle();
+  // A link opened from a message or a QR code; also while the app is open.
+  openLink();
+  addEventListener('hashchange', openLink);
 }
 
 function armIdle(): void {
@@ -765,7 +769,8 @@ function collectionHtml(): string {
     (collectionTab === 'catalog' ? `<p class="glass mini">${t('collection.catalogSoon')}</p>` :
       `<button class="entry" data-act="go" data-to="atmosphere">${icon('sparks')}<span><b>${t('atm.title')}</b><span class="mini">${t('atm.sub')}</span></span>${icon('next')}</button>
       <div class="tiles">${all.map(c => `<div class="tilewrap">${tile(c.id, c.id === currentId, 'openc')}
-        <button class="icon tilemore" data-act="more" data-id="${escape(c.id)}" aria-label="${t('collection.more')}: ${escape(nameOf(c.id))}">${icon('more')}</button></div>`).join('')}</div>`);
+        <button class="icon tilemore" data-act="more" data-id="${escape(c.id)}" aria-label="${t('collection.more')}: ${escape(nameOf(c.id))}">${icon('more')}</button></div>`).join('')}</div>
+      <button class="wide" data-act="addShared">${t('share.add')}</button>`);
 }
 
 function settingsHtml(): string {
@@ -1027,8 +1032,9 @@ function moreSheet(id: string): void {
   const c = col.get(id);
   if (!c) return;
   const fav = settings.favourite === id;
-  sheet(nameOf(id), `<button class="option" data-x="fav">${icon('star', fav)} ${t(fav ? 'collection.unfav' : 'collection.fav')}</button>
+  sheet(nameOf(id), `<button class="option" data-x="share">${icon('share')} ${t('share.menu')}</button><button class="option" data-x="fav">${icon('star', fav)} ${t(fav ? 'collection.unfav' : 'collection.fav')}</button>
     ${c.builtin ? '' : `<button class="option" data-x="rename">${t('collection.rename')}</button><button class="option danger" data-x="delete">${t('collection.delete')}</button>`}`, s => {
+    s.querySelector<HTMLButtonElement>('[data-x="share"]')!.onclick = () => shareSheet(id);
     s.querySelector<HTMLButtonElement>('[data-x="fav"]')!.onclick = () => {
       settings.favourite = fav ? null : id; saveSettings(); closeSheet(); render();
     };
@@ -1135,6 +1141,7 @@ root.addEventListener('click', e => {
       journal.add('output-mode', { mode: settings.outputMode });
       void col.flush().then(() => location.reload());
       break;
+    case 'addShared': addSheet(); break;
     case 'backupSave': void saveBackup(); break;
     case 'backupOpen': if (session.active) notice(t('notice.finishFirst'), 'warn'); else openBackup(); break;
     case 'share': void shareJournal(); break;
@@ -1296,21 +1303,26 @@ function lastBackup(): string {
   return typeof at === 'number' ? t('backup.last', { d: day(at, true) }) : t('backup.never');
 }
 
+/** Null: the user closed the share menu. Must be called straight from a tap. */
+async function giveFile(backup: Backup, name: string): Promise<'share' | 'download' | null> {
+  const file = new File([JSON.stringify(backup)], name + '.trelax', { type: 'application/octet-stream' });
+  try {
+    // The iPhone offers «Save to Files» here; where files cannot be shared, a download.
+    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }); return 'share'; }
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') return null;
+    journal.add('file-share-fail', { message: String(e) });
+  }
+  download(file);
+  return 'download';
+}
+
 async function saveBackup(): Promise<void> {
   const now = new Date(), two = (n: number) => String(n).padStart(2, '0');
   const backup = makeBackup(col, settings, BUILD, now.getTime());
-  const file = new File([JSON.stringify(backup)], `tapalog-relax-${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}.trelax`, { type: 'application/octet-stream' });
-  let how = 'share';
-  try {
-    // The iPhone offers «Save to Files» here; where files cannot be shared, a download.
-    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
-    else { how = 'download'; download(file); }
-  } catch (e) {
-    if ((e as Error).name === 'AbortError') return;
-    journal.add('backup-share-fail', { message: String(e) });
-    how = 'download'; download(file);
-  }
-  journal.add('backup-save', { how, compositions: backup.compositions.length, bytes: file.size });
+  const how = await giveFile(backup, `tapalog-relax-${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`);
+  if (!how) return;
+  journal.add('backup-save', { how, compositions: backup.compositions.length });
   col.putMeta(BACKUP_META, { at: now.getTime() });
   notice(t('backup.saved'));
   render();
@@ -1357,8 +1369,9 @@ function restoreSheet(backup: Backup, plan: PlanItem[], warnings: string[]): voi
 }
 
 async function restore(backup: Backup, plan: PlanItem[], picked: PlanItem[], withSettings: boolean): Promise<void> {
-  // A sound started from the lock screen meanwhile must not change by itself.
-  if (session.active) { closeSheet(); notice(t('notice.finishFirst'), 'warn'); return; }
+  // Neither the volume nor a scene may change by itself while it sounds; a new
+  // composition next to the others is no harm.
+  if (session.active && (withSettings || picked.some(p => p.kind === 'new' && p.item.builtin))) { closeSheet(); notice(t('notice.finishFirst'), 'warn'); return; }
   const items = chosen(picked), added = new Set(items.map(i => i.composition.id));
   const next = withSettings ? mergeSettings(settings, backup, plan, id => added.has(id) || col.has(id)) : settings;
   try { await col.restore(items, withSettings ? { [SETTINGS_META]: next } : {}); }
@@ -1374,6 +1387,96 @@ async function restore(backup: Backup, plan: PlanItem[], picked: PlanItem[], wit
   closeSheet();
   notice(t('backup.done', { n: items.length }));
   render();
+}
+
+// ---------- sharing (R17) ----------
+function shareSheet(id: string): void {
+  // What is heard now, with unsaved changes. The sound goes on.
+  const shared: Shared = { name: nameOf(id), recipe: cloneRecipe(col.working(id)) }, link = shareLink(shared, location.href);
+  journal.add('share-open', { length: link.length, layers: shared.recipe.layers.length });
+  sheet(shared.name, `<div class="qr" role="img" aria-label="QR"></div><p class="mini center" id="qrNote">${t('share.scan')}</p>
+    <button class="wide mint" id="shareSend">${icon('share')} ${t('share.send')}</button>
+    <div class="row"><button id="shareCopy">${t('share.copy')}</button><button id="shareFile">${t('share.file')}</button></div>
+    <p class="mini">${t('share.note')}</p>`, s => {
+    void import('./ui/qr.ts').then(({ qrSvg }) => {
+      const svg = qrSvg(link), box = s.querySelector('.qr')!;
+      if (svg) box.innerHTML = svg;
+      else { box.remove(); s.querySelector('#qrNote')!.textContent = t('share.big'); }
+    }).catch(error => { journal.add('qr-fail', { message: String(error) }); s.querySelector('.qr')!.remove(); s.querySelector('#qrNote')!.remove(); });
+    const copy = () => copyLink(link);
+    s.querySelector<HTMLButtonElement>('#shareCopy')!.onclick = copy;
+    s.querySelector<HTMLButtonElement>('#shareSend')!.onclick = () => {
+      if (!navigator.share) { copy(); return; }
+      navigator.share({ url: link }).then(() => { journal.add('share-sent', { how: 'link' }); closeSheet(); }, (e: Error) => { if (e.name !== 'AbortError') copy(); });
+    };
+    s.querySelector<HTMLButtonElement>('#shareFile')!.onclick = () => {
+      const c = col.get(id)!, file = shareFile(shared, c.builtin ? col.newId() : id, BUILD);
+      // Letters of any language stay; what file systems refuse goes.
+      void giveFile(file, shared.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).replace(/^\.+/, '') || 'tapalog-relax').then(how => { if (how) { journal.add('share-sent', { how: 'file' }); closeSheet(); } });
+    };
+  });
+}
+
+function copyLink(link: string): void {
+  void navigator.clipboard.writeText(link).then(() => notice(t('share.copied')), () => notice(t('notice.copyFail'), 'warn'));
+}
+
+/** The address of the page may bring a composition. It is shown, never played. */
+function openLink(): void {
+  if (!location.hash.startsWith('#c=')) return;
+  const link = location.href;
+  // A reload must not ask again.
+  history.replaceState(null, '', location.pathname + location.search);
+  showShared(link);
+}
+
+function showShared(text: string): boolean {
+  const read = readShare(text);
+  journal.add('share-in', read.ok ? { layers: read.shared.recipe.layers.length, unknown: read.unknown } : { why: read.why });
+  if (!read.ok) { notice(t(`share.${read.why}`), 'warn'); return false; }
+  const { shared: { name, recipe }, unknown } = read, env = envNow();
+  const same = col.list().find(c => !c.builtin && c.name === name && sameRecipe(c.recipe, recipe));
+  // A link opens in Safari, whose collection is not the home-screen app's.
+  const elsewhere = /iPhone|iPad/.test(navigator.userAgent) && !standalone();
+  const layers = recipe.layers.filter(l => l.on && l.level > 0);
+  sheet(t('share.got'), `<div class="gift">${scenePicture(recipe.scene, env.time, env.season, 'thumb')}<b>${escape(name)}</b></div>
+    <p>${layers.length ? layers.map(l => `${sourceName(l.source)} ${l.level}%`).join(' · ') : t('share.silent')}</p>
+    <p class="mini">${icon('clock')} ${lengthText(recipe.timer.minutes)}. ${t(same ? 'share.have' : 'share.quiet')}</p>
+    ${unknown ? `<p class="mini warnline">${t('backup.unknown', { n: unknown })}</p>` : ''}
+    <div class="row"><button data-close>${t('share.later')}</button><button class="mint" id="giftOk">${t(same ? 'share.open' : 'share.save')}</button></div>
+    ${elsewhere ? `<p class="mini">${t('share.iphone')}</p><button class="wide" id="giftCopy">${t('share.copy')}</button>` : ''}`, s => {
+    s.querySelector<HTMLButtonElement>('#giftOk')!.onclick = () => {
+      closeSheet();
+      let id = same?.id;
+      if (!id) {
+        const names = new Set(col.list().map(c => c.name));
+        let as = name;
+        for (let n = 1; names.has(as); n++) as = t('backup.name', { name: name.slice(0, 60) }) + (n > 1 ? ' ' + n : '');
+        id = col.create(as, recipe).id;
+        journal.add('share-saved', { id });
+        notice(t('share.added', { name: as }));
+      }
+      // What sounds now goes on; the new one waits in the collection.
+      if (session.active) { render(); return; }
+      switchTo(id);
+      screen = 'player';
+      render();
+    };
+    const copy = s.querySelector<HTMLButtonElement>('#giftCopy');
+    if (copy) copy.onclick = () => copyLink(shareLink({ name, recipe }, location.href));
+  });
+  return true;
+}
+
+function addSheet(): void {
+  sheet(t('share.add'), `<label class="stack">${t('share.link')}<input id="linkInput" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="20000"></label>
+    <button class="wide mint" id="linkOk">${t('share.show')}</button><button class="wide" id="linkFile">${t('share.pick')}</button>`, s => {
+    const input = s.querySelector<HTMLInputElement>('#linkInput')!;
+    const ok = () => { if (input.value.trim()) showShared(input.value); };
+    s.querySelector<HTMLButtonElement>('#linkOk')!.onclick = ok;
+    input.onkeydown = e => { if (e.key === 'Enter') ok(); };
+    s.querySelector<HTMLButtonElement>('#linkFile')!.onclick = () => { closeSheet(); openBackup(); };
+  });
 }
 
 // ---------- journal export ----------

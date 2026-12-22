@@ -285,7 +285,7 @@ async function run(name, mode) {
     await page.click('[data-act="lang"][data-lang="uk"]');
     const uk = await text('.bar h2');
     await page.click('[data-act="lang"][data-lang="en"]');
-    step('language switch uk / en', uk === 'Налаштування' && (await text('.bar h2')) === 'Settings' && (await page.textContent('.view')).includes('P4-'));
+    step('language switch uk / en', uk === 'Налаштування' && (await text('.bar h2')) === 'Settings' && (await page.textContent('.view')).includes('P5-'));
     step('no page errors', errors.length === 0, errors.join(' | '));
   } catch (error) {
     step('exception', false, String(error).split('\n').slice(0, 6).join(' / '));
@@ -792,11 +792,86 @@ async function backupSmoke(name) {
   }
 }
 
+/** Sharing (R17, T05): a link made on one phone, opened on another. */
+async function shareSmoke(name) {
+  const browser = await engines[name].launch(name === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {});
+  const errors = [], asked = [], step = (s, ok, info = '') => {
+    results.push({ label: name + '/share', s, ok });
+    console.log((ok ? 'ok  ' : 'FAIL') + ' ' + name + '/share · ' + s + (info ? ' · ' + info : ''));
+  };
+  const phone = async (locale, extra = {}) => {
+    const context = await browser.newContext({ locale, viewport: { width: 393, height: 805 }, acceptDownloads: true, ...extra }), page = await context.newPage();
+    page.on('pageerror', e => errors.push(String(e)));
+    page.on('request', r => asked.push(r.url()));
+    await page.addInitScript(() => {
+      navigator.canShare = () => false;
+      navigator.share = async d => { window.sent = d; };
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async s => { window.copied = s; } } });
+    });
+    return page;
+  };
+  const names = page => page.evaluate(() => new Promise((ok, no) => { const r = indexedDB.open('tapalog-relax'); r.onerror = no; r.onsuccess = () => { const q = r.result.transaction('compositions').objectStore('compositions').getAll(); q.onsuccess = () => ok(q.result.filter(c => c.name).map(c => c.name)); }; }));
+  const toast = async (page, part) => { await page.waitForFunction(p => [...document.querySelectorAll('#toasts .toast')].some(t => t.textContent.includes(p)), part); return true; };
+  try {
+    const a = await phone('ru-RU');
+    await a.goto(base);
+    await a.click('[data-act="open"]');
+    await a.click('#play');
+    await waitFor(a, 'worklet-ready');
+    const more = async id => { await a.click(`[data-act="more"][data-id="${id}"]`); await a.click('[data-x="share"]'); await a.waitForSelector('.qr svg'); };
+    await a.click('.top [data-to="collection"]');
+    await more('scene:cabin');
+    await a.click('#shareCopy');
+    const link = await a.evaluate(() => window.copied);
+    step('a link and a QR code', link.startsWith(base + '#c=1.') && await toast(a, 'Ссылка скопирована'), link.length + ' characters');
+    await a.click('#shareSend');
+    step('the share menu gets the same link', (await a.evaluate(() => window.sent.url)) === link && !(await a.$('.sheet')));
+    await more('scene:cabin');
+    const saving = a.waitForEvent('download');
+    await a.click('#shareFile');
+    const saved = await saving, file = JSON.parse(await readFile(await saved.path(), 'utf8'));
+    step('a file with this composition only', saved.suggestedFilename() === 'Лесной домик.trelax' && file.compositions.length === 1 && Object.keys(file.settings).length === 0, saved.suggestedFilename());
+    step('sharing does not touch the sound', !(await journal(a)).some(e => ['pause', 'end', 'stop', 'interrupt'].includes(e.ev)) && (await journal(a)).some(e => e.ev === 'start'));
+    await a.click('[data-act="addShared"]');
+    await a.fill('#linkInput', 'Привет! ' + link + ' Послушай');
+    await a.click('#linkOk');
+    await a.click('#giftOk');
+    step('added while another one sounds: it waits in the collection', await toast(a, 'в твоей коллекции') && !(await journal(a)).some(e => e.ev === 'composition') && (await names(a)).join() === 'Лесной домик');
+
+    // Safari on an iPhone: the link opens there, not in the home-screen app.
+    const b = await phone('en-US', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1' });
+    await b.goto(link);
+    await b.waitForSelector('.gift');
+    const text = await b.textContent('.sheet');
+    step('the link shows what is inside, nothing is saved or played', text.includes('Лесной домик') && text.includes('Fire 50%') && text.includes('Rain 50%') && (await names(b)).length === 0 && !(await journal(b)).some(e => e.ev === 'start'));
+    step('on an iPhone in Safari: how to bring it into the home-screen app', text.includes('Add by link') && !(await b.evaluate(() => location.hash)));
+    await b.click('#giftOk');
+    await b.waitForSelector('.view[data-screen="player"]');
+    step('saved and opened, still silent', (await names(b)).join() === 'Лесной домик' && !(await journal(b)).some(e => e.ev === 'start'));
+    await b.reload();
+    await b.waitForSelector('.dock');
+    step('a reload does not ask again', !(await b.$('.sheet')));
+    await b.evaluate(h => { location.hash = h; }, new URL(link).hash);
+    await b.waitForSelector('.gift');
+    step('the same link again: already here', (await b.textContent('.sheet')).includes('You already have this one'));
+    await b.click('.sheet [data-close]');
+    await b.evaluate(h => { location.hash = h; }, new URL(link).hash.slice(0, 40));
+    step('a cut link is told and changes nothing', await toast(b, 'incomplete or damaged') && !(await b.$('.sheet')) && (await names(b)).length === 1);
+    step('no request carries the recipe', !asked.some(u => u.includes('c=1.')), asked.length + ' requests');
+    step('no page errors', errors.length === 0, errors.join(' | '));
+  } catch (error) {
+    step('exception', false, String(error).split('\n').slice(0, 6).join(' / '));
+  } finally {
+    await browser.close();
+  }
+}
+
 for (const name of wanted) {
-  // Every scenario has a browser of its own: two lanes at the same time.
+  // Every scenario has a browser of its own: three lanes at the same time.
   await Promise.all([
     (async () => { await standalone(name); await mapSmoke(name); await atmosphereSmoke(name); await nightSmoke(name); })(),
-    (async () => { await run(name, 'direct'); if (name === 'chromium') await run(name, 'stream'); await sceneSmoke(name); await backupSmoke(name); })(),
+    (async () => { await run(name, 'direct'); if (name === 'chromium') await run(name, 'stream'); await sceneSmoke(name); })(),
+    (async () => { await backupSmoke(name); await shareSmoke(name); })(),
   ]);
 }
 server.close();

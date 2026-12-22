@@ -342,7 +342,7 @@ pre.log{margin:0;max-height:38svh;overflow:auto;font:11px/1.45 ui-monospace,Menl
 .buttons{display:flex;flex-wrap:wrap;gap:6px}.buttons button{flex:1 1 40%;font-size:14px}
 
 /* Notices: fixed, so they stay visible wherever a view is scrolled. */
-#toasts{position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top) + 64px);z-index:20;display:grid;gap:8px;padding:0 14px;max-width:520px;margin:auto;pointer-events:none}
+#toasts{position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top) + 64px);z-index:32;display:grid;gap:8px;padding:0 14px;max-width:520px;margin:auto;pointer-events:none}
 .toast{pointer-events:auto;background:#1d4a3df2;border-radius:16px;padding:10px 12px;font-size:14px;box-shadow:0 6px 24px #0008}
 .toast.warn{background:#5a3d17f2}
 .toast .row{margin-top:6px;justify-content:flex-end}.toast .row>*{flex:0 1 auto}
@@ -362,6 +362,13 @@ pre.log{margin:0;max-height:38svh;overflow:auto;font:11px/1.45 ui-monospace,Menl
 .pickrow input{flex:none;width:22px;height:22px;margin:0;accent-color:#8cdbd3}
 .pickrow:has(input:disabled){opacity:.6;cursor:default}
 .warnline{color:#ffd27a}
+.sheet p{margin:0}
+.sheet section{max-height:100svh;overflow:auto}
+.qr{width:min(300px,70vw,44svh);aspect-ratio:1;justify-self:center;background:#fff;border-radius:18px;overflow:hidden}
+.qr svg{display:block;width:100%;height:100%}
+.gift{position:relative;height:min(180px,26svh);border-radius:18px;overflow:hidden}
+.gift img{width:100%;height:100%;object-fit:cover;object-position:50% 36%;display:block}
+.gift b{position:absolute;inset:auto 0 0;padding:28px 14px 10px;background:linear-gradient(#0000,#03101ae0);font:600 21px/1.2 Georgia,serif;overflow-wrap:anywhere}
 .stack{display:grid;gap:6px;font-size:14px;color:#adc5d7}
 .stack input{background:#0a1a25;border:1px solid #ffffff2e;border-radius:12px;padding:10px 12px;font-size:17px;color:#eff7fa}
 

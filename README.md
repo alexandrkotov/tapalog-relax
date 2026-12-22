@@ -6,6 +6,8 @@ An iPhone-first, offline nature sound mixer for falling asleep. Choose a scene, 
 
 Backup: the user's compositions, changed scenes, unsaved changes and settings in one `.trelax` file (JSON, versioned; `src/model/backup.ts`). A file is checked and shown before anything is written; what differs comes in as a copy.
 
+Sharing: a link, a QR code or a file with one composition (`src/model/share.ts`). The whole recipe is after `#` in the link, which browsers do not send to a server. The receiver sees what is inside first; nothing plays by itself. The QR encoder is the `qrcode` package (MIT), loaded only when the code is shown.
+
 ## P4 living scenes
 
 The app is an installable web app (TypeScript + Vite). Sound is rendered live in an AudioWorklet. P1 proved it plays on a locked iPhone. P2 added six scenes, seven sound sources, a mixer with drafts, compare and undo, a library, a collection, the sleep timer, four interface languages and an offline set that can restore missing files.
