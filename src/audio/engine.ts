@@ -8,12 +8,15 @@
 // system player) shipped at ./p0/.
 
 import type { Plan } from './envelope.ts';
+import { CALLS, type Gaps } from './episodes.ts';
 import { FOREST_FRAMES, readLoop, RATE } from './nature.ts';
 import type { FromWorklet, MixLevels, ToWorklet } from './protocol.ts';
 import { LOOPS } from './sources.ts';
 import workletUrl from './worklet.ts?worker&url';
 import forestUrl from '../../p0/greenfield.wav?url';
 import fanUrl from '../assets/fan.wav?url';
+import birdsUrl from '../assets/birds.wav?url';
+import owlUrl from '../assets/owl.wav?url';
 
 export type OutputMode = 'direct' | 'stream';
 
@@ -141,18 +144,20 @@ export class AudioEngine {
   private async load(): Promise<void> {
     const ctx = this.ctx;
     if (!ctx) throw new Error('AudioContext not unlocked');
-    const recording = (url: string, frames: number, name: string) => fetch(url).then(async r => {
+    const recording = (url: string, frames: number, name: string, channels: 1 | 2 = 2) => fetch(url).then(async r => {
       if (!r.ok) throw new Error('recording missing (' + r.status + ')');
-      return readLoop(await r.arrayBuffer(), frames, name);
+      return readLoop(await r.arrayBuffer(), frames, name, channels);
     }).catch(error => {
       // The other sounds still work without the recording (P0 behaviour).
       this.emit({ type: 'error', message: name + ': ' + String(error) });
       return null;
     });
-    const [, pcm, fan] = await Promise.all([
+    const [, pcm, fan, birds, owl] = await Promise.all([
       ctx.audioWorklet.addModule(workletUrl),
       recording(forestUrl, FOREST_FRAMES, 'forest'),
       recording(fanUrl, LOOPS.fan, 'fan'),
+      recording(birdsUrl, CALLS.birds.frames, 'birds', 1),
+      recording(owlUrl, CALLS.owl.frames, 'owl', 1),
     ]);
     const node = new AudioWorkletNode(ctx, 'tapalog-relax', {
       numberOfInputs: 0,
@@ -168,6 +173,11 @@ export class AudioEngine {
     if (fan) {
       const copy = fan.slice();
       this.post({ type: 'loop', source: 'fan', pcm: copy }, node, [copy.buffer]);
+    }
+    for (const [source, calls] of [['birds', birds], ['owl', owl]] as const) {
+      if (!calls) continue;
+      const copy = calls.slice();
+      this.post({ type: 'calls', source, pcm: copy }, node, [copy.buffer]);
     }
     if (this._mode === 'stream') {
       const dest = ctx.createMediaStreamDestination();
@@ -189,6 +199,7 @@ export class AudioEngine {
     this.post({ type: 'start', runId, plan, mix, master, speed, balance });
   }
   setMix(mix: MixLevels, glide = 0): void { this.post({ type: 'mix', mix, glide }); }
+  setGaps(gaps: Gaps): void { this.post({ type: 'gaps', gaps }); }
   setBalance(on: boolean): void { this.post({ type: 'balance', on }); }
   setMaster(master: number): void { this.post({ type: 'master', master }); }
   pause(): void { this.post({ type: 'pause' }); }

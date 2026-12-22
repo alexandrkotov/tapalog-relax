@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { CALLS, type CallsId } from '../src/audio/episodes.ts';
 import { LOOPS } from '../src/audio/sources.ts';
 import { readForest, readLoop, RATE } from '../src/audio/nature.ts';
 
@@ -12,6 +13,11 @@ export function forest(): Int16Array {
 export function fan(): Int16Array {
   const file = readFileSync(new URL('src/assets/fan.wav', ROOT));
   return readLoop(Uint8Array.from(file).buffer, LOOPS.fan, 'fan');
+}
+
+export function calls(id: CallsId): Int16Array {
+  const file = readFileSync(new URL(`src/assets/${id}.wav`, ROOT));
+  return readLoop(Uint8Array.from(file).buffer, CALLS[id].frames, id, 1);
 }
 
 export interface P0Module {

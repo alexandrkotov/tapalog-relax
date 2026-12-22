@@ -8,6 +8,7 @@
 // while the phone is locked.
 
 import { extendPlan, gainAt, makePlan, type Plan } from './envelope.ts';
+import { EPISODIC, isEpisodic, type CallsId, type CallVoice, type Gaps, type ThunderVoice } from './episodes.ts';
 import { NatureMix, RATE } from './nature.ts';
 import { silentMix, type CoreState, type CoreStatus, type MixLevels } from './protocol.ts';
 import { createVoice, EXTRA_SOURCES, LOOPS, LoopVoice, SOURCE_IDS, type LoopId, type Voice } from './sources.ts';
@@ -34,6 +35,7 @@ interface Ramp { from: number; to: number; pos: number; len: number }
 export class EngineCore {
   readonly nature: NatureMix;
   private readonly voices: Voice[];
+  private readonly episodic = EXTRA_SOURCES.map(isEpisodic);
   private readonly ramps: (Ramp | null)[] = SOURCE_IDS.map(() => null);
   private balance = true;
   private state: CoreState = 'idle';
@@ -68,6 +70,20 @@ export class EngineCore {
     (this.voices[EXTRA_SOURCES.indexOf(id)] as LoopVoice).load(pcm);
   }
 
+  /** The recorded calls of an episodic source; silent without them. */
+  setCalls(id: CallsId, pcm: Int16Array): void {
+    (this.episodes(id) as CallVoice).load(pcm);
+  }
+
+  private episodes(id: (typeof EPISODIC)[number]): CallVoice | ThunderVoice {
+    return this.voices[EXTRA_SOURCES.indexOf(id)] as CallVoice | ThunderVoice;
+  }
+
+  /** Bounds of the pauses between episodes (R45). */
+  setGaps(gaps: Gaps): void {
+    for (const id of EPISODIC) this.episodes(id).setGap(gaps[id]);
+  }
+
   setBalance(on: boolean): void {
     this.balance = on;
   }
@@ -80,6 +96,7 @@ export class EngineCore {
     this.frames = 0;
     this.speed = speed > 0 && Number.isFinite(speed) ? speed : 1;
     this.setMix(mix);
+    for (const id of EPISODIC) this.episodes(id).restart();
     this.level = { ...this.target };
     this.masterTarget = this.master = clamp01(master);
     // The plan's fade-in shapes the start; the gate is open at once.
@@ -104,6 +121,10 @@ export class EngineCore {
     for (const id of SOURCE_IDS) next[id] = clamp01(mix[id]);
     if (!this.nature.hasForest) next.forest = 0;
     this.voices.forEach((v, k) => { if (v instanceof LoopVoice && !v.loaded) next[EXTRA_SOURCES[k]] = 0; });
+    for (const id of EPISODIC) {
+      if (!this.episodes(id).loaded) next[id] = 0;
+      else if (next[id] > 0 && this.target[id] === 0) this.episodes(id).wake(this.level[id] < 1e-3);
+    }
     SOURCE_IDS.forEach((id, k) => {
       if (glide > 0 && this.state !== 'idle' && this.state !== 'ended') {
         const from = this.level[id];
@@ -263,7 +284,8 @@ export class EngineCore {
         voice.next();
         xl += voice.left * level;
         xr += voice.right * level;
-        xw += level;
+        // An episode must not push the rain down each time it sounds.
+        if (!this.episodic[v]) xw += level;
       }
       nature.next(lv.rain, lv.ocean, lv.forest, xl, xr, xw, this.balance);
       const gate = this.gatePos === 1 ? 1 : this.gatePos * this.gatePos * (3 - 2 * this.gatePos);

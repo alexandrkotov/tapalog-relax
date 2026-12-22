@@ -91,6 +91,9 @@ const ICONS: Record<string, string> = {
   crickets: 'M12 20V10M8 6Q12 2 16 6M6 10Q12 4 18 10M9 14H15',
   noise: 'M3 11V13M6.5 8V16M10 5V19M13.5 9V15M17 6V18M20.5 10V14',
   fan: 'M12 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3M12 10.5Q9.5 4 13.5 3Q16.5 5 12 10.5M13.4 12.6Q20 13.6 19.3 17.6Q16 19 13.4 12.6M10.6 12.6Q6.6 18 3.8 15.2Q4 11.6 10.6 12.6',
+  birds: 'M3 13Q8 13 10 9Q12 5 16 6Q18 6.5 18.5 8L21 9L18.5 10Q18 17 11 18Q7 18.5 3 13ZM11 18V21M14 17.3V21M15.5 8.5h.01',
+  owl: 'M6 4L9 6H15L18 4V14Q18 21 12 21Q6 21 6 14ZM9.5 8.5a1.7 1.7 0 1 0 0 3.4a1.7 1.7 0 1 0 0-3.4M14.5 8.5a1.7 1.7 0 1 0 0 3.4a1.7 1.7 0 1 0 0-3.4M12 12V14',
+  thunder: 'M7 15H6A4 4 0 0 1 6.5 7A5.5 5.5 0 0 1 17 7.5A3.8 3.8 0 0 1 18 15H17M13 11L10 16H14L11 21',
   play: 'M7 4L20 12 7 20Z', pause: 'M8 5V19M16 5V19', plus: 'M12 4V20M4 12H20', check: 'M4 12L9 17 20 6',
   x: 'M6 6L18 18M18 6L6 18', back: 'M15 5L8 12L15 19', down: 'M5 9L12 16 19 9', next: 'M9 5L16 12 9 19',
   mix: 'M5 3V9M5 14V21M12 3V14M12 19V21M19 3V6M19 11V21M2 10H8M9 15H15M16 7H22',
@@ -113,5 +116,5 @@ export function icon(name: string, filled = false): string {
 export const sourceIcon = (id: SourceId) => icon(ICONS[id] ? id : 'noise');
 
 /** Icon tint: every noise wears its own colour (R52). */
-const TINTS: Partial<Record<SourceId, string>> = { fire: '#ffb27a', fan: '#b9c8f2', white: '#e6eef3', pink: '#f2a9c6', brown: '#d2a27a', green: '#8fdcaa' };
+const TINTS: Partial<Record<SourceId, string>> = { fire: '#ffb27a', fan: '#b9c8f2', white: '#e6eef3', pink: '#f2a9c6', brown: '#d2a27a', green: '#8fdcaa', birds: '#f0d58a', owl: '#cdb7e8', thunder: '#a9b9d6' };
 export const sourceTint = (id: SourceId) => TINTS[id] ?? '#8cdbd3';

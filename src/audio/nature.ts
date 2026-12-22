@@ -18,12 +18,12 @@ export function readForest(buffer: ArrayBuffer): Int16Array {
   return readLoop(buffer, FOREST_FRAMES, 'Greenfield');
 }
 
-/** A prepared loop: canonical header, stereo, 16 bit, 22 050 Hz, known length. */
-export function readLoop(buffer: ArrayBuffer, frames: number, name: string): Int16Array {
+/** A prepared loop: canonical header, stereo (calls: mono), 16 bit, 22 050 Hz, known length. */
+export function readLoop(buffer: ArrayBuffer, frames: number, name: string, channels: 1 | 2 = 2): Int16Array {
   const h = new DataView(buffer);
-  if (buffer.byteLength !== 44 + frames * 4 ||
+  if (buffer.byteLength !== 44 + frames * 2 * channels ||
       h.getUint32(0) !== 0x52494646 || h.getUint32(8) !== 0x57415645 ||
-      h.getUint16(20, true) !== 1 || h.getUint16(22, true) !== 2 ||
+      h.getUint16(20, true) !== 1 || h.getUint16(22, true) !== channels ||
       h.getUint32(24, true) !== RATE || h.getUint16(34, true) !== 16 ||
       h.getUint32(36) !== 0x64617461 || h.getUint32(40, true) !== buffer.byteLength - 44) {
     throw new Error('Invalid ' + name + ' recording');
@@ -121,7 +121,8 @@ export class NatureMix {
       this.cursor += 2;
       if (this.cursor === rec.length) this.cursor = 0;
     }
-    if (extraWeight) {
+    // Episodic sounds come without a weight: they ride on the gain of the rest.
+    if (extraWeight || extraL || extraR) {
       l += extraL;
       r += extraR;
     }

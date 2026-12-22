@@ -3,6 +3,7 @@
 // load can never start sound. The audio thread is the time source.
 
 import { makePlan, type Plan } from '../audio/envelope.ts';
+import type { Gaps } from '../audio/episodes.ts';
 import type { CoreStatus, FromWorklet, MixLevels } from '../audio/protocol.ts';
 import { SCENE_GLIDE_SECONDS } from '../audio/core.ts';
 import type { TimerConfig } from '../model/recipe.ts';
@@ -11,6 +12,8 @@ import type { Journal, KeyValueStore } from '../platform/journal.ts';
 /** What the session plays: computed from the working recipe and settings. */
 export interface SessionInput {
   mix: MixLevels;
+  /** Pauses of the episodic sounds (R45). */
+  gaps: Gaps;
   /** 0…100 */
   master: number;
   timer: TimerConfig;
@@ -41,6 +44,7 @@ export interface EnginePort {
   prepare(): Promise<void>;
   start(runId: number, plan: Plan, mix: MixLevels, master: number, speed?: number, balance?: boolean): void;
   setMix(mix: MixLevels, glide?: number): void;
+  setGaps(gaps: Gaps): void;
   setBalance(on: boolean): void;
   setMaster(master: number): void;
   pause(): void;
@@ -179,6 +183,7 @@ export class Session {
     }
     // The mix may have changed while loading: read it again.
     const now = this.input();
+    this.engine.setGaps(now.gaps);
     this.engine.start(runId, this.plan, now.mix, this.masterOf(now), this.speed, now.balance);
     this.journal.add(night ? 'start-night' : 'start', { runId, minutes: night ? NIGHT_MINUTES : s.timer.minutes, plan: this.plan, mix: compact(now.mix), master: now.master, played: Math.round(this.masterOf(now) * 100), balance: now.balance, speed: this.speed });
     this.writeMarker(0);
@@ -231,6 +236,7 @@ export class Session {
   mixChanged(glide: boolean | number = 0): void {
     const s = this.input();
     const seconds = glide === true ? SCENE_GLIDE_SECONDS : typeof glide === 'number' ? glide : 0;
+    this.engine.setGaps(s.gaps);
     this.engine.setMix(s.mix, this.state === 'playing' ? seconds : 0);
     this.engine.setMaster(this.masterOf(s));
     this.engine.setBalance(s.balance);

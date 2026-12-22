@@ -1,4 +1,5 @@
 // P2 sound sources and the generalised mixer (R05, R11, R12, R34).
+import { isEpisodic } from '../src/audio/episodes.ts';
 import { describe, expect, test } from 'vitest';
 import { EngineCore, PEAK_CEILING, SCENE_GLIDE_SECONDS } from '../src/audio/core.ts';
 import { makePlan } from '../src/audio/envelope.ts';
@@ -20,8 +21,11 @@ function rms(core: EngineCore, seconds: number): { rms: number; peak: number } {
   return { rms: Math.sqrt(sum / count), peak };
 }
 
+// Birds, owl and thunder come and go: tests/episodes.test.ts.
+const STEADY = EXTRA_SOURCES.filter(id => !isEpisodic(id));
+
 describe('Synthesised voices', () => {
-  for (const id of EXTRA_SOURCES) {
+  for (const id of STEADY) {
     test(id + ': finite, bounded, centred and not silent', () => {
       const v = createVoice(id, 42);
       if (v instanceof LoopVoice) v.load(fan());
@@ -45,7 +49,7 @@ describe('Synthesised voices', () => {
     const ref = new EngineCore(seeded(3), loop, 11);
     ref.start(1, makePlan(120), mix({ rain: 0.5 }), 1);
     const rain = rms(ref, 20).rms;
-    for (const id of EXTRA_SOURCES) {
+    for (const id of STEADY) {
       const c = new EngineCore(seeded(3), loop, 11);
       c.setLoop('fan', fan());
       c.start(1, makePlan(120), mix({ [id]: SOURCES[id].start / 100 }), 1);

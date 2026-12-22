@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'vitest';
 import { EngineCore, PEAK_CEILING } from '../src/audio/core.ts';
 import { makePlan } from '../src/audio/envelope.ts';
+import { isEpisodic } from '../src/audio/episodes.ts';
 import { RATE, seeded } from '../src/audio/nature.ts';
 import { silentMix, type MixLevels } from '../src/audio/protocol.ts';
 import { createVoice, LoopVoice, SOURCES, type ExtraId, type SourceId } from '../src/audio/sources.ts';
@@ -103,7 +104,8 @@ describe('heard on a phone speaker (iPhone, 21.12.2026)', () => {
   test('every sound at its library level, above 300 Hz: not more than 6 dB under rain', () => {
     const above = (id: SourceId) => band(spectrum(play({ [id]: SOURCES[id].start / 100 }).l), 300, 11000);
     const rain = above('rain');
-    for (const id of Object.keys(SOURCES) as SourceId[]) {
+    // Birds, owl and thunder come and go: tests/episodes.test.ts.
+    for (const id of (Object.keys(SOURCES) as SourceId[]).filter(x => !isEpisodic(x))) {
       const x = above(id) - rain;
       expect(x, `${id} ${x.toFixed(1)} dB`).toBeGreaterThan(-6);
       expect(x, `${id} ${x.toFixed(1)} dB`).toBeLessThan(6);

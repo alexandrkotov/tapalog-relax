@@ -5,7 +5,8 @@ import { AudioEngine, type OutputMode } from './audio/engine.ts';
 import { FADE_TYPES, fadeCurve, gainAt, type Plan } from './audio/envelope.ts';
 import { CATEGORIES, SOURCE_IDS, SOURCES, type Category, type SourceId } from './audio/sources.ts';
 import { builtinId, Collection } from './model/collection.ts';
-import { ALL_NIGHT, ATTACKS, audible, DURATIONS, mixOf, type Recipe } from './model/recipe.ts';
+import { EVERY_AUTO, EVERY_STEPS, GAP_CHOICES, gapOf, isEpisodic, type Every, type Gap } from './audio/episodes.ts';
+import { ALL_NIGHT, ATTACKS, audible, DURATIONS, gapsOf, mixOf, type Recipe } from './model/recipe.ts';
 import { IdbRepository, MemoryRepository, type Repository } from './model/repository.ts';
 import { quickExample } from './model/scenes.ts';
 import { cleanSettings, CLOCK_COLORS, CLOCK_STEPS, clockPercent, detectLang, GESTURES, LANGS, NIGHT_AFTER, NIGHT_MODES, SETTINGS_META, type AppSettings, type Gesture, type NightAfter, type NightMode } from './model/settings.ts';
@@ -67,7 +68,7 @@ const nameOf = (id: string): string => {
 };
 const input = (): SessionInput => {
   const r = comparing ? col.original(currentId) : current();
-  return { mix: mixOf(r), master: settings.master, timer: r.timer, balance: settings.balance, autoResume: settings.resumeAfterCall };
+  return { mix: mixOf(r), gaps: gapsOf(r), master: settings.master, timer: r.timer, balance: settings.balance, autoResume: settings.resumeAfterCall };
 };
 const saveSettings = () => col.putMeta(SETTINGS_META, settings);
 const apply = (glide: boolean | number = 0) => session.mixChanged(glide);
@@ -479,6 +480,42 @@ function playerHtml(): string {
    </nav>`;
 }
 
+const lengthOf = (s: number): string => s < 60 ? t('timer.sec', { n: s }) : t('player.minutes', { n: s / 60 });
+const gapText = ([a, b]: Gap): string => a >= 60 ? t('player.minutes', { n: a / 60 + '–' + b / 60 }) : b < 60 || b === 60 ? t('timer.sec', { n: a + '–' + b }) : lengthOf(a) + ' – ' + lengthOf(b);
+
+/** How often an episodic sound comes (R45): automatic, four steps, or two bounds. */
+function everyHtml(l: Recipe['layers'][number]): string {
+  const id = l.source;
+  if (!isEpisodic(id)) return '';
+  const manual = Array.isArray(l.every), now = l.every === undefined ? 'auto' : manual ? 'manual' : String(l.every);
+  const option = (value: string, text: string) => `<option value="${value}" ${value === now ? 'selected' : ''}>${text}</option>`;
+  const [from, to] = gapOf(id, l.every);
+  const bound = (side: 0 | 1, value: number) => `<select data-bound="${side}" data-src="${id}" aria-label="${sourceName(id)}: ${t(side ? 'every.to' : 'every.from')}">${GAP_CHOICES.map(s =>
+    `<option value="${s}" ${s === value ? 'selected' : ''}>${lengthOf(s)}</option>`).join('')}</select>`;
+  return `<label class="every"><span>${t('every.label')}</span><select data-every="${id}" aria-label="${sourceName(id)}: ${t('every.label')}">
+      ${option('auto', t('every.auto') + ' · ' + gapText(EVERY_AUTO[id]))}
+      ${EVERY_STEPS[id].map((g, k) => option(String(k), t(('every.' + k) as MessageKey) + ' · ' + gapText(g))).join('')}
+      ${option('manual', t('every.manual'))}</select></label>
+    ${manual ? `<div class="every bounds"><span>${t('every.from')}</span>${bound(0, from)}<span>${t('every.to')}</span>${bound(1, to)}</div>` : ''}`;
+}
+
+/** The offered values closest to a range, to start from when setting by hand. */
+const nearest = (g: Gap): Gap => {
+  const pick = (v: number) => GAP_CHOICES.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
+  return [pick(g[0]), pick(g[1])];
+};
+
+function setEvery(source: SourceId, every: Every | undefined): void {
+  edit(r => {
+    const l = r.layers.find(x => x.source === source);
+    if (!l) return;
+    if (every === undefined) delete l.every;
+    else l.every = every;
+  });
+  journal.add('every', { source, every: every ?? 'auto' });
+  render();
+}
+
 function mixerHtml(): string {
   const r = current();
   const dirty = col.dirty(currentId);
@@ -492,6 +529,7 @@ function mixerHtml(): string {
        <button class="remove" data-act="remove" data-src="${l.source}" aria-label="${t('mixer.remove', { name })}">${icon('x')}</button>
       </div>
       <input type="range" min="0" max="100" value="${l.level}" data-level="${l.source}" aria-label="${t('mixer.level', { name })}" aria-valuetext="${l.level}%">
+      ${everyHtml(l)}
      </div>`;
   };
   return (col.conflicts.has(currentId) ? `<p class="notice-inline">${t('mixer.conflict')}</p>` : '') +
@@ -523,7 +561,7 @@ function libraryHtml(): string {
       return `<button class="soundtile ${on ? 'chosen' : ''}" data-act="lib" data-src="${id}" style="--c:${sourceTint(id)}" aria-pressed="${on}" aria-label="${sourceName(id)}: ${on ? t('library.added') : t('library.add')}">
         <span class="mark">${icon(on ? 'check' : 'plus')}</span><span class="orb">${sourceIcon(id)}</span><b>${sourceName(id)}</b><span class="mini">${sourceNote(id)}</span></button>`;
     }).join('')}</div>
-    <details class="origin mini"><summary>${t('library.origin')}</summary><p>${t('library.origin.forest')}</p><p>${t('library.origin.fan')}</p><p>${t('library.origin.synth')}</p></details>`;
+    <details class="origin mini"><summary>${t('library.origin')}</summary><p>${t('library.origin.forest')}</p><p>${t('library.origin.birds')}</p><p>${t('library.origin.owl')}</p><p>${t('library.origin.fan')}</p><p>${t('library.origin.synth')}</p></details>`;
 }
 
 function curveIcon(type: (typeof FADE_TYPES)[number]): string {
@@ -936,6 +974,19 @@ root.addEventListener('change', e => {
   const el = e.target as HTMLSelectElement | HTMLInputElement;
   if (el.id === 'nightAfter') { settings.night.after = el.value as NightAfter; saveSettings(); journal.add('night-after', { after: settings.night.after }); render(); return; }
   if (el.id === 'nightLevel' || el.id === 'nightBg') { saveSettings(); return; }
+  if (el.dataset.every) {
+    const id = el.dataset.every as SourceId;
+    const now = current().layers.find(l => l.source === id);
+    if (isEpisodic(id)) setEvery(id, el.value === 'auto' ? undefined : el.value === 'manual' ? nearest(gapOf(id, now?.every)) : Number(el.value) as Every);
+    return;
+  }
+  if (el.dataset.bound) {
+    const id = el.dataset.src as SourceId, v = Number(el.value);
+    const now = current().layers.find(l => l.source === id)?.every;
+    // Bounds never cross: moving one past the other takes it along.
+    if (Array.isArray(now)) setEvery(id, el.dataset.bound === '0' ? [v, Math.max(v, now[1])] : [Math.min(v, now[0]), v]);
+    return;
+  }
   if (el.id === 'attack') { edit(r => { r.timer.attack = Number(el.value); }); render(); }
   if (el.id === 'fade') { edit(r => { r.timer.fade = el.value === 'auto' ? 'auto' : Number(el.value) * 60; }); render(); }
   if (el.matches('input[type=range]')) {

@@ -6,7 +6,7 @@ An iPhone-first, offline nature sound mixer for falling asleep. Choose a scene, 
 
 The app is an installable web app (TypeScript + Vite). Sound is rendered live in an AudioWorklet. P1 proved it plays on a locked iPhone. P2 added six scenes, seven sound sources, a mixer with drafts, compare and undo, a library, a collection, the sleep timer, four interface languages and an offline set that can restore missing files.
 
-P4 has begun with new sounds: white, pink, brown and green noise, synthesised on the device with no files and no loop, and a room fan (a CC0 recording). The library shows its twelve sounds three in a row. The mixer, the library and the timer slide up over the player, with a slider on every sound and a strip that shows and controls what plays. The timer has an “All night” choice: eight hours with a quiet fade over the last 30 minutes.
+P4 has begun with new sounds: white, pink, brown and green noise, synthesised on the device with no files and no loop, and a room fan (a CC0 recording). Birds and an owl (CC0 recordings) and far thunder (synthesised) come and go with pauses of a changing length, set per sound in the mixer; the same call never sounds twice in a row. The library shows its fifteen sounds three in a row. The mixer, the library and the timer slide up over the player, with a slider on every sound and a strip that shows and controls what plays. The timer has an “All night” choice: eight hours with a quiet fade over the last 30 minutes.
 
 P3 was the closed-beta build for the night:
 

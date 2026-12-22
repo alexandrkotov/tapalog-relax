@@ -201,12 +201,28 @@ async function run(name, mode) {
     await page.waitForSelector('.panel.open[data-screen="library"]');
     const names = await page.$$eval('.soundtile b', n => n.map(x => x.textContent));
     const perRow = await page.$$eval('.soundtile', n => n.filter(x => x.offsetTop === n[0].offsetTop).length);
-    step('library: twelve sounds, three in a row', names.length === 12 && perRow === 3, names.join(', '));
+    step('library: fifteen sounds, three in a row', names.length === 15 && perRow === 3, names.join(', '));
     step('the note says what is heard, the licence is in the details', !(await text('.soundtile[data-src="forest"] .mini')).includes('CC0') && (await page.textContent('.origin')).includes('CC0'));
     await page.click('[data-act="cat"][data-cat="noise"]');
     step('category «Шум»: four noises', (await page.$$('.soundtile')).length === 4);
     await page.click('.soundtile[data-src="pink"]');
     step('pink noise joins the composition', (await page.getAttribute('.soundtile[data-src="pink"]', 'aria-pressed')) === 'true');
+    // R45: how often an episodic sound comes; the bounds never cross.
+    await page.click('[data-act="cat"][data-cat="forest"]');
+    await page.click('.soundtile[data-src="owl"]');
+    await go('player');
+    await page.waitForTimeout(450);
+    await go('mixer');
+    const auto = await page.$eval('[data-every="owl"]', n => n.selectedOptions[0].textContent.trim());
+    await page.selectOption('[data-every="owl"]', '3');
+    const often = await page.$eval('[data-every="owl"]', n => n.selectedOptions[0].textContent.trim());
+    await page.selectOption('[data-every="owl"]', 'manual');
+    await page.selectOption('[data-bound="0"][data-src="owl"]', '600');
+    const bounds = await page.$$eval('[data-bound][data-src="owl"]', n => n.map(x => x.value).join('–'));
+    step('owl: «How often», automatic, a step and bounds by hand', auto === 'Авто · 2–5 мин' && often === 'Часто · 30 с – 2 мин' && bounds === '600–600', [auto, often, bounds].join(' | '));
+    step('only an episodic sound has it', (await page.$$('[data-every]')).length === 1);
+    await page.click('[data-act="remove"][data-src="owl"]');
+    await page.click('.pbody [data-act="go"][data-to="library"]');
     // Pull the strip down: a short pull springs back, a long one closes.
     await page.waitForTimeout(450);
     const pull = async dy => {

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { makePlan, type Plan } from '../src/audio/envelope.ts';
 import type { CoreStatus, MixLevels } from '../src/audio/protocol.ts';
 import { Journal, JOURNAL_LIMIT, MemoryStore } from '../src/platform/journal.ts';
+import { EVERY_AUTO, type Gaps } from '../src/audio/episodes.ts';
 import { ACTIVE_RUN_KEY, Session, type EnginePort, type SessionInput } from '../src/session/session.ts';
 import { silentMix } from '../src/audio/protocol.ts';
 import { defaultTimer } from '../src/model/recipe.ts';
@@ -19,6 +20,8 @@ class FakeEngine implements EnginePort {
   start(runId: number, plan: Plan, mix: MixLevels, master: number) { this.calls.push('start'); this.started.push({ runId, plan, mix, master }); }
   mixes: { mix: MixLevels; glide: number }[] = [];
   setMix(mix: MixLevels, glide = 0) { this.calls.push('mix'); this.mixes.push({ mix, glide }); }
+  gaps: Gaps[] = [];
+  setGaps(gaps: Gaps) { this.gaps.push(gaps); }
   setBalance() { this.calls.push('balance'); }
   setMaster() { this.calls.push('master'); }
   pause() { this.calls.push('pause'); }
@@ -40,7 +43,7 @@ beforeEach(() => {
   store = new MemoryStore();
   journal = new Journal(store);
   engine = new FakeEngine();
-  settings = { mix: { ...silentMix(), forest: 1, rain: 0.5 }, master: 100, timer: { ...defaultTimer(), minutes: 5 }, balance: true };
+  settings = { mix: { ...silentMix(), forest: 1, rain: 0.5 }, gaps: EVERY_AUTO, master: 100, timer: { ...defaultTimer(), minutes: 5 }, balance: true };
 });
 
 describe('Call announced as a lock-screen pause (iPhone, 16.12.2026)', () => {
@@ -89,6 +92,14 @@ describe('Session transport', () => {
     await s.toggle();
     expect(s.state).toBe('ready');
     expect(engine.started).toHaveLength(0);
+  });
+  test('pauses of the episodes reach the engine at the start and on every change', async () => {
+    const s = make();
+    await s.toggle();
+    expect(engine.gaps.at(-1)).toEqual(EVERY_AUTO);
+    settings.gaps = { ...EVERY_AUTO, owl: [30, 120] };
+    s.mixChanged();
+    expect(engine.gaps.at(-1)!.owl).toEqual([30, 120]);
   });
   test('a session on pause does not go on into silence when every sound was taken out', async () => {
     const s = make();

@@ -2,6 +2,7 @@
 // layers with levels and mute, and the sleep timer. Recipes are plain JSON,
 // validated on every load so a damaged record never reaches the engine.
 
+import { cleanEvery, EPISODIC, EVERY_AUTO, gapOf, isEpisodic, type Every, type Gaps } from '../audio/episodes.ts';
 import { FADE_TYPES, type FadeType } from '../audio/envelope.ts';
 import { silentMix, type MixLevels } from '../audio/protocol.ts';
 import { isSourceId, type SourceId } from '../audio/sources.ts';
@@ -15,6 +16,8 @@ export interface Layer {
   /** 0…100, kept while the layer is muted (R10). */
   level: number;
   on: boolean;
+  /** How often an episodic sound comes (R45); absent = automatic. */
+  every?: Every;
 }
 
 export interface TimerConfig {
@@ -62,7 +65,8 @@ export function cleanRecipe(x: unknown, fallbackScene: SceneId = 'lake'): Recipe
   for (const raw of Array.isArray(r.layers) ? r.layers : []) {
     const l = raw as Partial<Layer>;
     if (!isSourceId(l.source) || layers.some(k => k.source === l.source)) continue;
-    layers.push({ source: l.source, level: level(l.level, 50), on: typeof l.on === 'boolean' ? l.on : true });
+    const every = isEpisodic(l.source) ? cleanEvery(l.every) : undefined;
+    layers.push({ source: l.source, level: level(l.level, 50), on: typeof l.on === 'boolean' ? l.on : true, ...(every === undefined ? {} : { every }) });
   }
   return { scene: isSceneId(r.scene) ? r.scene : fallbackScene, layers, timer: cleanTimer(r.timer) };
 }
@@ -80,6 +84,13 @@ export function mixOf(r: Recipe): MixLevels {
   const mix = silentMix();
   for (const l of r.layers) if (l.on) mix[l.source] = l.level / 100;
   return mix;
+}
+
+/** Pauses for the engine: of each episodic layer, or automatic. */
+export function gapsOf(r: Recipe): Gaps {
+  const gaps: Gaps = { ...EVERY_AUTO };
+  for (const id of EPISODIC) gaps[id] = gapOf(id, r.layers.find(l => l.source === id)?.every);
+  return gaps;
 }
 
 export function audible(r: Recipe): boolean {

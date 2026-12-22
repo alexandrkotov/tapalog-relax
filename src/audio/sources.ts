@@ -6,16 +6,19 @@
 // project: recorded material may replace them once its rights are confirmed;
 // the ids and the mixer stay the same. The coloured noises (P4, R52) are meant
 // to stay synthetic: no file, no loop, no seam. The fan (R53) is a recording:
-// two synthetic ones sounded like surf or like a buzz on the iPhone.
+// two synthetic ones sounded like surf or like a buzz on the iPhone. Birds, owl
+// and far thunder come and go with pauses: episodes.ts.
 
 import { RATE } from './nature.ts';
+import { CallVoice, ThunderVoice } from './episodes.ts';
 
-export const SOURCE_IDS = ['forest', 'rain', 'ocean', 'stream', 'wind', 'fire', 'crickets', 'fan', 'white', 'pink', 'brown', 'green'] as const;
+/** In the order of the library. */
+export const SOURCE_IDS = ['forest', 'rain', 'ocean', 'stream', 'wind', 'fire', 'crickets', 'birds', 'owl', 'thunder', 'fan', 'white', 'pink', 'brown', 'green'] as const;
 export type SourceId = (typeof SOURCE_IDS)[number];
 /** Sources rendered by the P0 code, in P0's own order. */
 export const P0_SOURCES: readonly SourceId[] = ['forest', 'rain', 'ocean'];
 // New voices go to the end: the position picks each voice's random seed.
-export const EXTRA_SOURCES = ['stream', 'wind', 'fire', 'crickets', 'fan', 'white', 'pink', 'brown', 'green'] as const;
+export const EXTRA_SOURCES = ['stream', 'wind', 'fire', 'crickets', 'fan', 'white', 'pink', 'brown', 'green', 'birds', 'owl', 'thunder'] as const;
 export type ExtraId = (typeof EXTRA_SOURCES)[number];
 
 export type Category = 'water' | 'forest' | 'cozy' | 'noise';
@@ -41,6 +44,9 @@ export const SOURCES: Record<SourceId, SourceInfo> = {
   pink: { id: 'pink', categories: ['noise'], start: 50 },
   brown: { id: 'brown', categories: ['noise'], start: 50 },
   green: { id: 'green', categories: ['noise'], start: 50 },
+  birds: { id: 'birds', categories: ['forest'], start: 50 },
+  owl: { id: 'owl', categories: ['forest'], start: 50 },
+  thunder: { id: 'thunder', categories: ['water'], start: 50 },
 };
 
 export function isSourceId(x: unknown): x is SourceId {
@@ -432,5 +438,8 @@ export function createVoice(id: ExtraId, seed: number): Voice {
     case 'pink': return new PinkNoise(seed);
     case 'brown': return new BrownNoise(seed);
     case 'green': return new GreenNoise(seed);
+    case 'birds': return new CallVoice(seed, 'birds');
+    case 'owl': return new CallVoice(seed, 'owl');
+    case 'thunder': return new ThunderVoice(seed);
   }
 }

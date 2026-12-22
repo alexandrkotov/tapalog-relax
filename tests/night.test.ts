@@ -10,6 +10,7 @@ import { silentMix, type CoreStatus, type MixLevels } from '../src/audio/protoco
 import { defaultTimer } from '../src/model/recipe.ts';
 import { cleanSettings, clockPercent, CLOCK_STEPS, defaultSettings } from '../src/model/settings.ts';
 import { Journal, MemoryStore } from '../src/platform/journal.ts';
+import { EVERY_AUTO } from '../src/audio/episodes.ts';
 import { CALL_RESUME_FADE, Session, type EnginePort, type SessionInput } from '../src/session/session.ts';
 import { clockText, digitOpacity, keepsClock } from '../src/ui/night.ts';
 import { forest } from './helpers.ts';
@@ -79,6 +80,7 @@ class FakeEngine implements EnginePort {
   async prepare() { this.calls.push('prepare'); }
   start(_runId: number, plan: Plan, mix: MixLevels, master: number) { this.calls.push('start'); this.started.push({ plan, mix, master }); }
   setMix() { this.calls.push('mix'); }
+  setGaps() { /* not looked at here */ }
   setBalance() {}
   setMaster(m: number) { this.masters.push(m); }
   pause() { this.calls.push('pause'); }
@@ -94,7 +96,7 @@ let engine: FakeEngine, journal: Journal, input: SessionInput, session: Session;
 beforeEach(() => {
   engine = new FakeEngine();
   journal = new Journal(new MemoryStore());
-  input = { mix: { ...silentMix(), forest: 1 }, master: 40, timer: defaultTimer(), balance: true, autoResume: true };
+  input = { mix: { ...silentMix(), forest: 1 }, gaps: EVERY_AUTO, master: 40, timer: defaultTimer(), balance: true, autoResume: true };
   session = new Session(engine, journal, new MemoryStore(), () => input);
 });
 const ctx = (state: string) => session.handle({ type: 'context', state });
