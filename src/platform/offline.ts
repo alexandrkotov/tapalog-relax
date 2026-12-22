@@ -27,6 +27,13 @@ export async function checkCache(manifest: BuildManifest): Promise<string[]> {
   return missing;
 }
 
+const isPage = (file: string): boolean => file === './' || file === 'index.html';
+/** Every script and style the page names is a file of this build. */
+export function pageFits(html: string, files: readonly string[]): boolean {
+  const refs = html.match(/assets\/[^"']+/g);
+  return !!refs && refs.every(f => files.includes(f));
+}
+
 export interface OfflineControl {
   /** Check the cache again (after the browser may have cleared it). */
   verify(): Promise<void>;
@@ -71,13 +78,17 @@ export function setupOffline(journal: Journal, hooks: OfflineHooks, canReload: (
       const url = new URL(file, location.href).href;
       try {
         const r = await fetch(url, { cache: 'reload' });
-        if (r.ok) await cache.put(url, r);
+        // The site may already have a newer build: its page does not fit these files.
+        if (r.ok && (!isPage(file) || pageFits(await r.clone().text(), manifest.files))) await cache.put(url, r);
       } catch (error) {
         journal.add('offline-restore-failed', { file, message: String(error) });
       }
     }
     await verify();
+    // Files of this build are gone from the site: a newer one is there.
+    if ((await checkCache(manifest)).length) ask();
   };
+  let ask = () => {};
   let refresh = () => {};
   // register() also asks the network for a newer sw.js. Without network iOS
   // answers that with a system alert ("Turn Off Airplane Mode…", P2 iPhone
@@ -112,6 +123,7 @@ export function setupOffline(journal: Journal, hooks: OfflineHooks, canReload: (
         }
       });
     });
+    ask = () => { reg.update().catch(() => {}); };
     let asked = Date.now();
     refresh = () => {
       // Never next to a playing session, and not without a network (see above).
@@ -119,7 +131,7 @@ export function setupOffline(journal: Journal, hooks: OfflineHooks, canReload: (
       if (reg.waiting && navigator.serviceWorker.controller) { offer(reg.waiting); return; }
       if (Date.now() - asked < ASK_AGAIN_MS) return;
       asked = Date.now();
-      reg.update().catch(() => {});
+      ask();
     };
     return navigator.serviceWorker.ready.then(verify);
   }).catch(error => {

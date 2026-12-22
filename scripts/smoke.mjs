@@ -9,7 +9,8 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { chromium, webkit } from 'playwright-core';
 
-const DIST = new URL('../dist/', import.meta.url).pathname;
+// SMOKE_DIST=release: the same checks on the files for the public.
+const DIST = new URL(`../${process.env.SMOKE_DIST ?? 'dist'}/`, import.meta.url).pathname;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.wav': 'audio/wav', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.md': 'text/markdown; charset=utf-8' };
 
 const server = createServer(async (req, res) => {
@@ -466,7 +467,7 @@ async function mapSmoke(name) {
     await drag('rain', -0.8, 0.1);
     const aside = await page.textContent('#mapWhere');
     const still = await page.$eval('#mapPath', n => n.childElementCount);
-    step('map: rain all around, then to the left; no path while it stays', around === 'вокруг вас' && aside === 'слева, далеко' && still === 0, around + ' → ' + aside);
+    step('map: rain all around, then to the left; no path while it stays', around === 'вокруг тебя' && aside === 'слева, далеко' && still === 0, around + ' → ' + aside);
     await page.click('[data-map="route"]');
     await page.click('[data-route="arc"]');
     await page.waitForTimeout(100);
@@ -491,11 +492,11 @@ async function mapSmoke(name) {
     const places = (await journal(page)).filter(e => e.ev === 'place').map(e => e.data.by);
     step('map: a way drawn by hand', drawn === 'true' && places.at(-1) === 'draw', places.join());
     await page.click('[data-map="reset"]');
-    step('map: put back', (await page.textContent('#mapWhere')) === 'вокруг вас' && !(await page.isVisible('[data-map="reset"]')));
+    step('map: put back', (await page.textContent('#mapWhere')) === 'вокруг тебя' && !(await page.isVisible('[data-map="reset"]')));
     await page.click('[data-act="undo"]');
     step('map: undo brings the drawn way back', (await page.getAttribute('[data-map="draw"]', 'aria-pressed')) === 'true');
     for (let i = 0; i < 5; i++) await page.click('[data-act="undo"]');
-    step('map: undo takes back each change', !(await page.isVisible('.draft-row')) && (await page.textContent('#mapWhere')) === 'вокруг вас');
+    step('map: undo takes back each change', !(await page.isVisible('.draft-row')) && (await page.textContent('#mapWhere')) === 'вокруг тебя');
     // A saved place comes back after a restart.
     await drag('fire', 0.8, 0.1);
     await page.click('[data-act="save"]');
@@ -1126,14 +1127,14 @@ async function updateSmoke(name) {
   if (name !== 'chromium') return;
   const label = name + '/update';
   const step = (s, ok, info = '') => { results.push({ label, s, ok, info }); console.log((ok ? 'ok  ' : 'FAIL') + ' ' + label + ' · ' + s + (info ? ' · ' + info : '')); };
-  const { build } = JSON.parse(await readFile(new URL('../dist/build.json', import.meta.url), 'utf8'));
+  const { build } = JSON.parse(await readFile(join(DIST, 'build.json'), 'utf8'));
   let next = build;
   // The same files under another build id.
   const site = createServer(async (req, res) => {
     let path = new URL(req.url, 'http://x').pathname;
     if (path === '/') path = '/index.html';
     try {
-      let body = await readFile(new URL('../dist' + path, import.meta.url));
+      let body = await readFile(join(DIST, path));
       if (path === '/sw.js' || path === '/build.json') body = body.toString().replaceAll(build, next);
       res.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream', 'cache-control': 'no-cache' }).end(body);
     } catch { res.writeHead(404).end(); }
@@ -1239,16 +1240,237 @@ async function aboutSmoke(name) {
   await browser.close();
 }
 
-const scenarios = { backup: backupSmoke, share: shareSmoke, own: ownSmoke, scene: sceneSmoke, map: mapSmoke, night: nightSmoke, atmosphere: atmosphereSmoke, catalog: catalogSmoke, update: updateSmoke, about: aboutSmoke };
+/** A site of its own: files of a build folder, changed on the way by `edit`. */
+async function ownSite(edit) {
+  const site = { hits: [], down: false, dist: DIST };
+  const web = createServer(async (req, res) => {
+    let path = new URL(req.url, 'http://x').pathname;
+    if (path === '/') path = '/index.html';
+    site.hits.push(path);
+    if (site.down) { req.socket.destroy(); return; }
+    try {
+      const body = await edit(path, await readFile(join(site.dist, path)));
+      if (!body) { res.writeHead(503).end(); return; }
+      res.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream', 'cache-control': 'max-age=600' }).end(body);
+    } catch { res.writeHead(404).end(); }
+  });
+  await new Promise(r => web.listen(0, '127.0.0.1', r));
+  return Object.assign(site, { url: `http://127.0.0.1:${web.address().port}/`, close: () => { web.closeAllConnections(); web.close(); } });
+}
+const stepper = label => (s, ok, info = '') => { results.push({ label, s, ok, info }); console.log((ok ? 'ok  ' : 'FAIL') + ' ' + label + ' · ' + s + (info ? ' · ' + info : '')); };
+
+/**
+ * An update over what the user has: nothing is lost, also when it breaks half
+ * way. OLD_DIST=<folder>: from a real older build instead of this one.
+ */
+async function upgradeSmoke(name) {
+  if (name !== 'chromium') return;
+  const step = stepper(name + '/upgrade');
+  const real = process.env.OLD_DIST ? process.env.OLD_DIST.replace(/\/?$/, '/') : null;
+  const { build } = JSON.parse(await readFile(join(DIST, 'build.json'), 'utf8'));
+  let now = 'old', broken = false, otherPage = false;
+  const site = await ownSite((path, body) => {
+    if (now === 'new' && broken && path === '/app.webmanifest') return null;
+    if (now === 'new' && otherPage && path === '/index.html') return body.toString().replace(/assets\/index-[^"]+\.js/, 'assets/index-other.js');
+    // The same files under another id stand for the older build.
+    if (now === 'old' && !real && (path === '/sw.js' || path === '/build.json')) return body.toString().replaceAll(build, 'older');
+    return body;
+  });
+  if (real) site.dist = real;
+  const browser = await engines[name].launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+  try {
+    const context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 879 } }), page = await context.newPage(), errors = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    page.setDefaultTimeout(15000);
+    await page.goto(site.url);
+    await page.click('[data-act="open"]');
+    // Something to lose: a composition with a draft, a setting, an own sound.
+    await page.click('.dock [data-to="mixer"]');
+    const louder = async n => { await page.focus('.track input[data-level]'); for (let i = 0; i < n; i++) await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(500); };
+    await louder(5);
+    await page.click('[data-act="saveNew"]');
+    await page.fill('.sheet input', 'Моя дача');
+    await page.keyboard.press('Enter');
+    await waitFor(page, 'save-new');
+    await louder(3);
+    await page.click('#npClose');
+    await page.waitForTimeout(450);
+    if (!real || (await page.$('.dock [data-to="library"]') && await readFile(join(real, 'build.json'), 'utf8').then(t => t.includes('"build": "P5')))) {
+      await page.click('.dock [data-to="library"]');
+      const tab = await page.$('[data-cat="own"]');
+      if (tab) {
+        await tab.click();
+        await page.click('[data-act="ownNew"]');
+        const n = 22050 * 12, wav = Buffer.alloc(44 + n * 2);
+        wav.write('RIFF', 0); wav.writeUInt32LE(36 + n * 2, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(22050, 24); wav.writeUInt32LE(44100, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(n * 2, 40);
+        for (let i = 0; i < n; i++) wav.writeInt16LE(Math.round((Math.random() * 2 - 1) * 3000), 44 + 2 * i);
+        const chooser = page.waitForEvent('filechooser');
+        await page.click('[data-own="file"]');
+        await (await chooser).setFiles({ name: 'Дождь на даче.wav', mimeType: 'audio/wav', buffer: wav });
+        await page.waitForSelector('#wave');
+        await page.click('[data-own="save"]');
+        await page.waitForFunction(() => document.querySelector('.ownwrap'));
+      }
+      await page.click('#npClose');
+      await page.waitForTimeout(450);
+    }
+    await page.click('.top [data-to="settings"]');
+    await page.click('[data-act="balance"]');
+    await page.waitForTimeout(500);
+    /** Everything both databases hold, recordings as a sum. */
+    const kept = () => page.evaluate(async () => {
+      const done = q => new Promise((ok, no) => { q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); });
+      const plain = async v => {
+        if (v instanceof Blob) v = await v.arrayBuffer();
+        if (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) { const b = new Uint8Array(v.buffer ?? v); let h = 0; for (const x of b) h = (h * 31 + x) >>> 0; return `${b.length} bytes, ${h}`; }
+        if (Array.isArray(v)) return Promise.all(v.map(plain));
+        if (v && typeof v === 'object') return Object.fromEntries(await Promise.all(Object.keys(v).sort().map(async k => [k, await plain(v[k])])));
+        return v;
+      };
+      const out = {};
+      for (const { name } of (await indexedDB.databases()).sort((a, b) => a.name < b.name ? -1 : 1)) {
+        const db = await done(indexedDB.open(name));
+        for (const store of db.objectStoreNames) out[name + '/' + store] = await plain(await done(db.transaction(store).objectStore(store).getAll()));
+        db.close();
+      }
+      return out;
+    });
+    await page.waitForFunction(() => document.documentElement.dataset.offline === 'ready', null, { timeout: 30000 });
+    await page.reload();
+    await page.waitForSelector('.view[data-screen="player"]');
+    const before = await kept(), text = JSON.stringify(before);
+    const running = async () => (await journal(page)).filter(e => e.ev === 'app-open').at(-1).data.build;
+    const was = await running();
+    /** Ask for an update; how the new worker ended. */
+    const ask = () => page.evaluate(async () => {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const state = new Promise(ok => reg.addEventListener('updatefound', () => { const w = reg.installing; w.addEventListener('statechange', () => { if (w.state !== 'installing') ok(w.state); }); }, { once: true }));
+      await reg.update().catch(() => {});
+      return Promise.race([state, new Promise(ok => setTimeout(ok, 15000, 'nothing'))]);
+    });
+    const offers = () => page.$$eval('#toasts .toast', n => n.filter(x => x.textContent.includes('новая сборка')).length);
+    /** Stores that are not as before; a newer build may add its own. */
+    const changed = now => Object.keys(before).filter(k => JSON.stringify(before[k]) !== JSON.stringify(now[k]));
+    let offlineInfo = '';
+    const sameOffline = async () => {
+      site.down = true;
+      await page.reload();
+      await page.waitForSelector('.view[data-screen="player"]');
+      await page.waitForFunction(() => ['ready', 'incomplete', 'error'].includes(document.documentElement.dataset.offline));
+      const state = await page.evaluate(() => document.documentElement.dataset.offline), now = await kept(), ok = state === 'ready' && changed(now).length === 0;
+      offlineInfo = [state, ...changed(now), 'new: ' + (Object.keys(now).filter(k => !(k in before)).join() || 'none')].join(' ');
+      site.down = false;
+      return ok;
+    };
+    step('there is something to lose', text.includes('Моя дача') && (!!real || text.includes('Дождь на даче')), `${text.length} characters`);
+    now = 'new'; site.dist = DIST; broken = true;
+    const cut = await ask();
+    step('an update that breaks off: the old build goes on, also without a network', cut === 'redundant' && (await offers()) === 0 && await sameOffline() && (await running()) === was, cut);
+    broken = false; otherPage = true;
+    const mixed = await ask();
+    step('a site updated half way is not taken', mixed === 'redundant' && (await offers()) === 0 && await sameOffline() && (await running()) === was, mixed);
+    otherPage = false; site.hits.length = 0;
+    const good = await ask();
+    const loaded = site.hits.filter(p => p.startsWith('/assets/')).length;
+    await page.waitForFunction(() => document.querySelector('#toasts')?.textContent.includes('новая сборка'));
+    step('the next one is complete; files already here are not loaded again', good === 'installed' && (!!real || loaded === 0), loaded + ' assets loaded');
+    await Promise.all([page.waitForNavigation({ timeout: 20000 }), page.click('#toasts .toast:has-text("новая сборка") button:first-child')]);
+    await page.waitForSelector('.view[data-screen="player"]');
+    await page.waitForTimeout(500);
+    const after = await kept();
+    const lost = changed(after);
+    if (process.env.SHOW) for (const k of lost) console.log(k, '\n  was', JSON.stringify(before[k]).slice(0, 1500), '\n  now', JSON.stringify(after[k]).slice(0, 1500));
+    step('compositions, the draft, settings and own sounds are the same after it', lost.length === 0, lost.join() || `${was} → ${await running()}`);
+    step('the new build works without a network', await sameOffline() && (await running()) === build, offlineInfo);
+    step('no page errors', errors.length === 0, errors.join(' | '));
+  } catch (e) {
+    step('exception', false, String(e).slice(0, 400));
+  }
+  await browser.close();
+  site.close();
+}
+
+/** T10: what goes over the network, screen by screen. T11: the invitation, with a link for the test. */
+async function networkSmoke(name) {
+  if (name !== 'chromium') return;
+  const step = stepper(name + '/network');
+  let link = '';
+  const site = await ownSite((path, body) => path === '/index.html' ? body.toString().replace('name="support-link" content=""', `name="support-link" content="${link}"`) : body);
+  const browser = await engines[name].launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+  try {
+    const context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 879 } });
+    const asked = [];
+    context.on('request', q => { if (/^https?:/.test(q.url())) asked.push(q.url()); });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    await page.goto(site.url + '?speed=60');
+    await page.click('[data-act="open"]');
+    await page.waitForFunction(() => document.documentElement.dataset.offline === 'ready', null, { timeout: 30000 });
+    step('the first visit loads files of the app only', asked.every(u => u.startsWith(site.url)) && !site.hits.some(p => p.startsWith('/api')), site.hits.length + ' requests');
+    await page.reload();
+    await page.waitForSelector('.view[data-screen="player"]');
+    await page.waitForFunction(() => document.documentElement.dataset.offline === 'ready');
+    await page.waitForTimeout(800);
+    asked.length = 0; site.hits.length = 0;
+    for (const b of await page.$$('#toasts .toast button:last-child')) await b.click();
+    await page.click('#play');
+    await page.waitForFunction(() => document.querySelector('#state')?.textContent.startsWith('Сейчас играет'));
+    for (const to of ['library', 'timer', 'scene', 'mixer']) { if (!(await page.$(`.dock [data-to="${to}"]`))) continue; await page.click(`.dock [data-to="${to}"]`); await page.waitForTimeout(450); await page.click('#npClose'); await page.waitForTimeout(450); }
+    for (const id of ['next', 'next']) await page.click(`[data-act="${id}"]`).catch(() => {});
+    await page.click('.top [data-to="settings"]');
+    await page.click('.view [data-to="about"]');
+    await page.waitForTimeout(300);
+    // The browser itself looks for a newer sw.js after a start: that is the update.
+    const hits = () => site.hits.filter(p => p !== '/sw.js').join(' ');
+    step('playing and going through the screens asks the network for nothing', hits() === '' && asked.every(u => u.startsWith(site.url)), hits());
+    for (let i = 0; i < 5; i++) await page.click('[data-act="build"]');
+    await page.waitForTimeout(300);
+    step('only the tools for checks look for the test server', hits() === '/api/ping', hits());
+    await page.click('[data-act="serviceHide"]');
+
+    // T11 in the running app; the numbers around 30 are in tests/support.test.ts.
+    const count = () => page.evaluate(() => JSON.parse(localStorage.getItem('tr.support') ?? '{}'));
+    await page.click('.bar [data-to="settings"]');
+    const none = !(await page.$('#support'));
+    await waitFor(page, 'end', 90000);
+    const one = (await count()).count;
+    await page.evaluate(() => localStorage.setItem('tr.support', JSON.stringify({ count: 30, invited: false })));
+    await page.reload();
+    await page.waitForSelector('.view[data-screen="player"]');
+    const invited = () => page.$$eval('#toasts .toast', n => n.filter(x => x.textContent.includes('30 сеансов')).length);
+    step('a session ended by the timer is counted; without a link nothing is offered', one === 1 && none && (await invited()) === 0, 'count ' + one);
+    link = 'https://pay.example/test';
+    await context.route('https://pay.example/**', q => q.fulfill({ contentType: 'text/html', body: 'pay' }));
+    await page.evaluate(async () => { for (const k of await caches.keys()) { const c = await caches.open(k); for (const f of ['./', 'index.html']) await c.put(f, await fetch('./index.html?' + f, { cache: 'reload' }).then(async r => new Response((await r.text()).replace('name="support-link" content=""', 'name="support-link" content="https://pay.example/test"'), { headers: { 'content-type': 'text/html' } }))); } });
+    await page.reload();
+    await page.waitForSelector('.view[data-screen="player"]');
+    const first = await invited();
+    const [pay] = await Promise.all([context.waitForEvent('page'), page.click('#toasts .toast:has-text("30 сеансов") button:first-child')]);
+    const opened = pay.url();
+    await pay.close();
+    await page.reload();
+    await page.waitForSelector('.view[data-screen="player"]');
+    const second = await invited();
+    await page.click('.top [data-to="settings"]');
+    step('with a link: invited once, the page opens outside, the settings have it', first === 1 && second === 0 && opened === link && await page.getAttribute('#support', 'href') === link, `${first} ${second} ${opened}`);
+  } catch (e) {
+    step('exception', false, String(e).slice(0, 400));
+  }
+  await browser.close();
+  site.close();
+}
+
+const scenarios = { backup: backupSmoke, share: shareSmoke, own: ownSmoke, scene: sceneSmoke, map: mapSmoke, night: nightSmoke, atmosphere: atmosphereSmoke, catalog: catalogSmoke, update: updateSmoke, about: aboutSmoke, upgrade: upgradeSmoke, network: networkSmoke };
 if (only && !scenarios[only]) throw new Error('No such scenario: ' + only);
 for (const name of wanted) {
   if (only) { await scenarios[only](name); continue; }
-  // Every scenario has a browser of its own: four lanes at the same time.
+  // Every scenario has a browser of its own: five lanes at the same time.
   await Promise.all([
     (async () => { await standalone(name); await mapSmoke(name); await atmosphereSmoke(name); await nightSmoke(name); })(),
     (async () => { await run(name, 'direct'); if (name === 'chromium') await run(name, 'stream'); await sceneSmoke(name); })(),
     (async () => { await backupSmoke(name); await shareSmoke(name); await ownSmoke(name); })(),
     (async () => { await catalogSmoke(name); await updateSmoke(name); await aboutSmoke(name); })(),
+    (async () => { await upgradeSmoke(name); await networkSmoke(name); })(),
   ]);
 }
 server.close();

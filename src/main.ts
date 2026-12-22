@@ -16,7 +16,7 @@ import { readShare, shareFile, shareLink, type Shared } from './model/share.ts';
 import { cleanSettings, CLOCK_COLORS, CLOCK_STEPS, clockPercent, detectLang, GESTURES, LANGS, NIGHT_AFTER, NIGHT_MODES, SETTINGS_META, type AppSettings, type Gesture, type NightAfter, type NightMode } from './model/settings.ts';
 import { Journal } from './platform/journal.ts';
 import { setupOffline, type BuildManifest, type OfflineControl, type OfflineState } from './platform/offline.ts';
-import { deviceFacts, setNowPlaying, standalone, watchPlatform } from './platform/platform.ts';
+import { deviceFacts, setNowPlaying, standalone, keepStorage, watchPlatform } from './platform/platform.ts';
 import { planFor, Session, type SessionInput } from './session/session.ts';
 import type { TrialHost } from './session/trial.ts';
 import { ScreenKeeper } from './platform/wakelock.ts';
@@ -24,6 +24,7 @@ import { SoundMap } from './ui/map.ts';
 import { Atmosphere, tasteMark } from './ui/atmosphere.ts';
 import { Catalog, itemName } from './ui/catalog.ts';
 import { aboutHtml, ServiceDoor } from './ui/about.ts';
+import { Support, supportLink } from './model/support.ts';
 import { addFrom, madeFrom } from './model/catalog.ts';
 import { tasteOf, type Taste } from './model/composer.ts';
 import { cleanPlace, defaultPlace } from './audio/space.ts';
@@ -36,6 +37,7 @@ import { $, clock, escape, h } from './ui/dom.ts';
 import { DICTS, lang, sceneName, setLang, sourceName, sourceNote, t, type MessageKey } from './ui/i18n.ts';
 
 declare const __BUILD__: string;
+declare const __RELEASE__: boolean;
 export const BUILD = __BUILD__;
 
 /** Panels slide up over the player; the player stays on the page below (R09). */
@@ -51,6 +53,7 @@ const BACKUP_META = 'backup';
 const store = localStorage;
 const journal = new Journal(store);
 const service = new ServiceDoor(store);
+const support = new Support(store, supportLink(document.querySelector<HTMLMetaElement>('meta[name="support-link"]')?.content));
 const params = new URLSearchParams(location.search);
 const speed = Math.max(1, Math.min(240, Number(params.get('speed')) || 1));
 const engine = new AudioEngine('direct');
@@ -186,6 +189,7 @@ async function boot(): Promise<void> {
   screen = settings.started ? 'player' : 'gallery';
   journal.add('restore', { composition: currentId, draft: col.dirty(currentId), storage: col.storage, lang: lang() });
 
+  if (sounds.list().length || col.list().some(c => !c.builtin)) void keepStorage(journal);
   if (repo.kind === 'memory') notice(t('notice.storageFail'), 'warn', undefined, true);
   if (session.previous) {
     const p = session.previous;
@@ -198,6 +202,7 @@ async function boot(): Promise<void> {
   session.onChange(() => {
     if (session.state !== prevState) {
       prevState = session.state;
+      if (session.state === 'ended' && session.endReason === 'timer') support.finished();
       atmosphere.sessionChanged();
       catalog.sessionChanged();
       // Play came from the lock screen: the preview makes room.
@@ -227,7 +232,6 @@ async function boot(): Promise<void> {
     },
   }, () => !session.active);
 
-  checkPc();
   addEventListener('online', () => { checkPc(); void offlineControl?.verify(); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') { if (comparing) stopCompare(); void col.flush(); }
@@ -242,6 +246,8 @@ async function boot(): Promise<void> {
   session.onChange(() => { if (session.state !== idleState) { idleState = session.state; armIdle(); } });
   render();
   armIdle();
+  // R28: once, on opening the app, never next to a session.
+  if (support.invite()) notice(t('support.invite'), '', [t('support.open'), () => { window.open(support.link!, '_blank', 'noopener,noreferrer'); }]);
   // A link opened from a message or a QR code; also while the app is open.
   openLink();
   addEventListener('hashchange', openLink);
@@ -286,6 +292,7 @@ function go(next: Screen): void {
   if (next === 'own') ownScreen.enter();
   if (screen === 'player' || screen === 'mixer') backTo = screen;
   screen = next;
+  checkPc();
   document.querySelectorAll('#toasts [data-passing]').forEach(n => n.remove());
   render();
   root.querySelector(isPanel(next) ? '.pbody' : '.view')?.scrollTo(0, 0);
@@ -935,6 +942,7 @@ function settingsHtml(): string {
       `<button data-act="lang" data-lang="${l}" aria-pressed="${settings.language === l}">${l === 'auto' ? t('lang.auto') : DICTS[l].langName}</button>`).join('')}</div></div>
     ${'vibrate' in navigator ? `<div class="glass">${tog('haptics', settings.haptics, t('settings.haptics'))}<p class="mini">${t('settings.hapticsHint')}</p></div>` : ''}
     <button class="entry plain" data-act="go" data-to="about">${icon('info')}<span><b>${t('about.title')}</b><span class="mini">${t('about.sub')}</span></span>${icon('next')}</button>
+    ${support.link ? `<a class="entry plain" id="support" href="${escape(support.link)}" target="_blank" rel="noopener noreferrer">${icon('heart')}<span><b>${t('support.title')}</b><span class="mini">${t('support.note')}</span></span>${icon('out')}</a>` : ''}
     ${standalone() ? '' : `<p class="mini center">${t('settings.install')}</p>`}`;
 }
 
@@ -946,7 +954,7 @@ function serviceHtml(): string {
       <dt>AudioContext</dt><dd>${escape(i.contextState)}${i.sampleRate ? ' · ' + i.sampleRate + ' Hz' : ''}</dd><dt>iOS audioSession</dt><dd>${escape(i.audioSession)}</dd></dl>
      <div class="seg">${(['direct', 'stream'] as OutputMode[]).map(m =>
       `<button data-act="mode" data-mode="${m}" aria-pressed="${settings.outputMode === m}" ${session.active ? 'disabled' : ''}>${m === 'direct' ? t('settings.outputA') : t('settings.outputB')}</button>`).join('')}</div>
-     <p class="mini">${t('settings.outputHint')} <a href="./p0/">P0</a></p>
+     ${__RELEASE__ ? '' : `<p class="mini">${t('settings.outputHint')} <a href="./p0/">P0</a></p>`}
      <p class="mini">${t('settings.journal', { n: journal.all().length })}</p>
      <div class="buttons">
       <button data-act="share">${t('settings.share')}</button><button data-act="download">${t('settings.download')}</button>
@@ -1286,6 +1294,7 @@ root.addEventListener('click', e => {
     case 'balance': settings.balance = !settings.balance; saveSettings(); apply(); journal.add('balance', { on: settings.balance, session: session.state }); render(); break;
     case 'build':
       if (!service.tap()) break;
+      checkPc();
       render();
       root.querySelector('#check')?.scrollIntoView({ block: 'start' });
       notice(t('about.serviceShown'));
@@ -1710,8 +1719,9 @@ async function sendJournal(): Promise<void> {
 }
 
 // The local test server (scripts/serve-iphone.mjs) accepts journal uploads.
-// Checked at start, when the network returns and when the app is shown again.
+// Asked only with the tools for checks in view: nobody else has such a server.
 function checkPc(): void {
+  if (screen !== 'about' || !service.open) return;
   if (!navigator.onLine) { if (pcAvailable) { pcAvailable = false; if (screen === 'about') render(); } return; }
   fetch('./api/ping', { cache: 'no-store' }).then(r => r.ok && r.headers.get('x-tapalog') === 'p1').then(ok => {
     if (pcAvailable !== !!ok) { pcAvailable = !!ok; if (screen === 'about') render(); }

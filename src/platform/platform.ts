@@ -36,6 +36,16 @@ export function setNowPlaying(title: string, artist: string): void {
   } catch { /* not supported */ }
 }
 
+/** Compositions of the user are here: ask the browser not to clear them when space is short. */
+export async function keepStorage(journal: Journal): Promise<void> {
+  // Firefox would show a question; the others decide by themselves.
+  if (!navigator.storage?.persist || navigator.userAgent.includes('Firefox')) return;
+  try {
+    const kept = await navigator.storage.persisted() || await navigator.storage.persist();
+    journal.add('storage', { persisted: kept });
+  } catch { /* not supported */ }
+}
+
 export function watchPlatform(journal: Journal, session: Session): void {
   const log = (ev: string, data?: Record<string, unknown>) => journal.add(ev, { ...data, session: session.state });
 

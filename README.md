@@ -14,6 +14,12 @@ Sharing: a link, a QR code or a file with one composition (`src/model/share.ts`)
 
 About: the author's other programs, where the sounds and pictures come from, what iPhone does not let the app do, and licences (`src/ui/about.ts`). The tools for checks (journal, sound output) are hidden: five quick taps on the build line show them.
 
+Network: the app loads its own files and asks for nothing else. Playing and going through the screens makes no requests; links to other sites open only on a tap.
+
+Updates: a new build is collected next to the old one and checked as a whole. If it breaks off, or the site is updated half way, the old build goes on, also offline. It is applied on a tap, never during a session. Files that did not change are not loaded again. Compositions, drafts, settings and own sounds live apart from the app files and are not touched.
+
+Supporting the project is not active: nothing of it is seen while `<meta name="support-link">` in `index.html` is empty (`src/model/support.ts`).
+
 ## P4 living scenes
 
 The app is an installable web app (TypeScript + Vite). Sound is rendered live in an AudioWorklet. P1 proved it plays on a locked iPhone. P2 added six scenes, seven sound sources, a mixer with drafts, compare and undo, a library, a collection, the sleep timer, four interface languages and an offline set that can restore missing files.
@@ -57,6 +63,12 @@ npm run check
 ```bash
 npm run iphone
 ```
+
+```bash
+npm run release
+```
+
+`npm run release` makes the files for a web server in `release/`, without the P0 prototype, from a clean commit. The build id is the time and hash of the commit, so the same commit gives the same files byte for byte: the script builds twice, compares, and prints a checksum. It publishes nothing. `SMOKE_DIST=release node scripts/smoke.mjs chromium` checks that folder.
 
 `npm run dev` starts a local dev server; add `?speed=60` to the URL to watch a session on an accelerated clock (UI checks only). `npm run smoke` runs the built app in headless Chromium.
 

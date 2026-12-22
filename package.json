@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:p0": "node --test p0/mix.test.mjs",
     "check": "npm run typecheck && npm test && npm run test:p0 && vite build",
+    "release": "node scripts/release.mjs",
     "certs": "node scripts/certs.mjs",
     "iphone": "node scripts/iphone.mjs",
     "smoke": "vite build && node scripts/smoke.mjs chromium"

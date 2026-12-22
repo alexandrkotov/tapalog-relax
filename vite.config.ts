@@ -8,18 +8,23 @@ const STAGE = 'P5';
 
 function buildId(): string {
   if (process.env.TR_BUILD) return process.env.TR_BUILD;
+  const git = (args: string) => execSync('git ' + args, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
-  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+  let stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
   let rev = 'nogit';
   try {
-    rev = execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
-    if (execSync('git status --porcelain', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()) rev += '+';
+    rev = git('rev-parse --short=7 HEAD');
+    // The same commit gives the same build, byte for byte: its own time, not the time of building.
+    if (git('status --porcelain')) rev += '+';
+    else stamp = git('log -1 --format=%cd --date=format:%Y%m%d-%H%M');
   } catch { /* not a git checkout */ }
   return `${STAGE}-${stamp}-${rev}`;
 }
 
 const BUILD = buildId();
+/** For the public: without the P0 prototype (scripts/release.mjs). */
+const RELEASE = process.env.TR_RELEASE === '1';
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap(name => {
@@ -40,7 +45,8 @@ function offline(): Plugin {
     configResolved(config) { outDir = config.build.outDir; },
     writeBundle() {
       // P0 is kept untouched as the sound reference and the fallback variant.
-      cpSync('p0', join(outDir, 'p0'), { recursive: true, filter: src => !src.endsWith('.test.mjs') });
+      // The notes next to it are not for the site.
+      if (!RELEASE) cpSync('p0', join(outDir, 'p0'), { recursive: true, filter: src => !/\.test\.mjs$|\.md$/.test(src) });
       const files = walk(outDir)
         .map(p => relative(outDir, p).split(sep).join('/'))
         .filter(f => !f.startsWith('p0/') && f !== 'sw.js' && !f.endsWith('.map'));
@@ -58,7 +64,7 @@ function offline(): Plugin {
 
 export default defineConfig({
   base: './',
-  define: { __BUILD__: JSON.stringify(BUILD) },
+  define: { __BUILD__: JSON.stringify(BUILD), __RELEASE__: JSON.stringify(RELEASE) },
   plugins: [offline()],
   build: {
     target: ['safari15', 'es2022'],

@@ -486,4 +486,5 @@ output{color:#adc5d7}
 .about-link b{display:block}.about-link .ic{width:26px;height:26px;color:#8cdbd3}.about-link .ic:last-child{width:16px;height:16px;color:#adc5d7}
 .about-know{margin:0;padding-left:18px;display:grid;gap:8px;font-size:15px;color:#d6e4ec}
 .about-build{background:none;border:0;color:#adc5d7;font-size:14px;min-height:44px;width:100%;overflow-wrap:anywhere;touch-action:manipulation}
+a.entry{border:1px solid;color:inherit;text-decoration:none}
 .entry.plain{background:#0e2230b3;border-color:#ffffff26}.entry.plain>.ic:first-child{color:#8cdbd3}

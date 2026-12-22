@@ -6,8 +6,27 @@ const FILES = __FILES__;
 
 self.addEventListener('install', event => {
   // New files are verified in a separate cache before the old one is touched.
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)));
+  event.waitUntil(collect());
 });
+
+async function collect() {
+  const cache = await caches.open(CACHE);
+  await Promise.all(FILES.map(async file => {
+    // The name of an asset carries the hash of its content: a copy from the
+    // previous build, or from an interrupted update, is the same file.
+    const hashed = file.startsWith('assets/');
+    const have = hashed && await caches.match(file);
+    // The other names repeat from build to build: never from the HTTP cache.
+    const r = have || await fetch(file, { cache: hashed ? 'default' : 'reload' });
+    if (!r.ok) throw new Error(file + ': ' + r.status);
+    await cache.put(file, r);
+  }));
+  // A site may be half updated for a while: take the build only as a whole.
+  const build = await (await cache.match('build.json')).json();
+  const pages = await Promise.all(['./', 'index.html'].map(async f => (await cache.match(f)).text()));
+  const whole = pages.every(html => { const refs = html.match(/assets\/[^"']+/g); return refs && refs.every(f => FILES.includes(f)); });
+  if (build.cache !== CACHE || !whole) throw new Error('files of different builds');
+}
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
