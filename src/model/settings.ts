@@ -3,6 +3,7 @@
 
 import type { OutputMode } from '../audio/engine.ts';
 import { isSourceId, type SourceId } from '../audio/sources.ts';
+import { cleanPreferences, type Preferences } from './composer.ts';
 
 // R02 as changed by Saša on 16.12.2026: four languages (spec v0.2 had three).
 export const LANGS = ['en', 'es', 'uk', 'ru'] as const;
@@ -24,6 +25,8 @@ export interface AppSettings {
   started: boolean;
   outputMode: OutputMode;
   selected: SourceId | null;
+  /** Favourite and excluded sounds for «Create an atmosphere» (R41). */
+  sounds: Preferences;
   night: NightSettings;
   /** R22: return after a call by itself, 5 s fade-in. */
   resumeAfterCall: boolean;
@@ -70,7 +73,7 @@ export function defaultNight(): NightSettings {
 
 /** R04 proposal: master 40 % for a new user. */
 export function defaultSettings(): AppSettings {
-  return { language: 'auto', master: 40, balance: true, favourite: null, current: null, started: false, outputMode: 'direct', selected: null,
+  return { language: 'auto', master: 40, balance: true, favourite: null, current: null, started: false, outputMode: 'direct', selected: null, sounds: { favourite: [], excluded: [] },
     night: defaultNight(), resumeAfterCall: true, haptics: false };
 }
 
@@ -85,6 +88,7 @@ export function cleanSettings(x: unknown): AppSettings {
   if (typeof s.started === 'boolean') d.started = s.started;
   if (s.outputMode === 'direct' || s.outputMode === 'stream') d.outputMode = s.outputMode;
   if (isSourceId(s.selected)) d.selected = s.selected;
+  d.sounds = cleanPreferences(s.sounds);
   if (typeof s.resumeAfterCall === 'boolean') d.resumeAfterCall = s.resumeAfterCall;
   if (typeof s.haptics === 'boolean') d.haptics = s.haptics;
   const n = (s.night ?? {}) as Partial<NightSettings>;

@@ -335,6 +335,92 @@ async function standalone(name) {
 }
 
 // The map of sounds (R43, R44) at the normal speed of the clock.
+/** «Create an atmosphere» (R39–R41, T14, T21): made up, heard, kept, edited. */
+async function atmosphereSmoke(name) {
+  const browser = await engines[name].launch(name === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {});
+  const page = await (await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 879 }, hasTouch: true })).newPage();
+  const label = name + '/atmosphere', errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  const step = (s, ok, info = '') => { results.push({ label, s, ok, info }); console.log((ok ? 'ok  ' : 'FAIL') + ' ' + label + ' · ' + s + (info ? ' · ' + info : '')); };
+  const text = async sel => (await page.textContent(sel))?.trim() ?? '';
+  const sounds = () => page.$$eval('.parts button', n => n.map(b => b.dataset.value));
+  const events = async ev => (await journal(page)).filter(e => e.ev === ev);
+  const open = async () => { await page.click('.view [data-to="collection"]'); await page.click('.entry'); await page.waitForSelector('.view[data-screen="atmosphere"]'); };
+  try {
+    await page.goto(base);
+    await page.click('[data-act="open"]');
+    await open();
+    const kinds = await page.$$eval('.kinds button', n => n.map(b => [b.querySelector('b').textContent, b.offsetTop, b.getAttribute('aria-pressed')]));
+    step('four atmospheres in two rows, the peaceful one first, a mix is ready', kinds.length === 4 && new Set(kinds.map(k => k[1])).size === 2 && kinds[0][2] === 'true'
+      && (await sounds()).length > 0 && (await page.$eval('.view', v => v.scrollWidth <= v.clientWidth)), kinds.map(k => k[0]).join(', '));
+    const playLabel = await page.getAttribute('.made .play', 'aria-label');
+    await page.click('.made .play');
+    await page.waitForFunction(x => { const b = document.querySelector('.made .play'); return b && !b.disabled && b.getAttribute('aria-label') !== x; }, playLabel, { timeout: 20000 });
+    const start = (await events('start')).at(-1), first = await sounds();
+    step('Play: this mix sounds, not the open composition', Object.keys(start.data.mix).sort().join() === [...first].sort().join(), JSON.stringify(start.data.mix));
+    await page.click('[data-atm="kind"][data-value="cozy"]');
+    const cozy = await sounds();
+    step('«Уютную»: fire and rain, the sound goes on', cozy[0] === 'fire' && cozy[1] === 'rain' && (await page.getAttribute('.made .play', 'aria-label')) !== playLabel, await text('#madeName'));
+    for (let i = 0; i < 19; i++) await page.click('[data-atm="more"]');
+    const last = await text('#madeName');
+    const full = await text('#madeCount');
+    await page.click('[data-atm="step"][data-value="-1"]');
+    const back = [await text('#madeName'), await text('#madeCount')];
+    step('21 mixes: 20 are kept, one step back', full === '20 из 20' && back[1] === '19 из 20' && back[0] !== last, back.join(' · '));
+    // Leaving puts the open composition back; here there was silence before.
+    await page.click('.view [data-to="collection"]');
+    step('leaving stops what was only listened to', (await events('stop')).length === 1);
+    await page.waitForTimeout(400);
+    await page.reload();
+    await page.waitForSelector('.view[data-screen="player"]');
+    await open();
+    step('after a restart the mixes and the place are the same', (await text('#madeName')) === back[0] && (await text('#madeCount')) === '19 из 20');
+    // Exclusions: all that «cozy» needs.
+    await page.click('.view > [data-to="taste"]');
+    for (const id of ['fire', 'rain']) { await page.click(`[data-atm="sound"][data-value="${id}"]`); await page.click('.sheet [data-x="excluded"]'); }
+    await page.click('[data-atm="sound"][data-value="owl"]');
+    await page.click('.sheet [data-x="favourite"]');
+    const marks = [await page.$$eval('.taste.excluded', n => n.length), await page.$$eval('.taste.favourite', n => n.length)];
+    await page.click('.view [data-to="atmosphere"]');
+    await page.click('[data-atm="kind"][data-value="cozy"]');
+    const none = await text('.made.none');
+    await page.click('[data-atm="restore"]');
+    step('nothing to choose from: said so, the sounds come back', marks.join() === '2,1' && none.includes('огонь и дождь') && (await sounds())[0] === 'fire', marks.join());
+    // Over a playing composition, then saved and opened.
+    await page.click('.view [data-to="collection"]');
+    await page.click('.view [data-act="go"][data-to="player"]');
+    await page.click('#play');
+    await page.waitForFunction(() => document.querySelector('#state')?.textContent.startsWith('Сейчас играет'), null, { timeout: 20000 });
+    await open();
+    await page.click('.made .play');
+    const title = await text('#madeName'), made = await sounds();
+    await page.click('[data-atm="save"]');
+    const saved = await page.isDisabled('[data-atm="save"]');
+    await page.click('[data-atm="open"]');
+    await page.waitForSelector('.view[data-screen="player"]');
+    step('saved once and opened in the player, the sound goes on', saved && (await text('.hero .title')) === title && (await text('.layers')).split(' · ').length === made.length
+      && (await text('#state')).startsWith('Сейчас играет') && (await events('atmosphere-save')).length === 1, title);
+    // R41: a long press in the library; the tap that ends it adds nothing.
+    await page.click('.dock [data-to="library"]');
+    await page.waitForTimeout(450);
+    const tile = '.soundtile[data-src="stream"]', was = await page.getAttribute(tile, 'aria-pressed');
+    const box = await page.locator(tile).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForSelector('.sheet', { timeout: 3000 });
+    await page.mouse.up();
+    const info = await page.textContent('.sheet');
+    await page.click('.sheet [data-x="excluded"]');
+    const same = (await page.getAttribute(tile, 'aria-pressed')) === was && !!(await page.$(tile + ' .taste.excluded'));
+    await page.click(tile);
+    step('long press in the library: preferences; by hand an excluded sound can be added', info.includes('Не предлагать') && same && was === 'false' && (await page.getAttribute(tile, 'aria-pressed')) === 'true');
+    step('no page errors', errors.length === 0, errors.join(' | '));
+  } catch (e) {
+    step('exception', false, String(e).slice(0, 400));
+  }
+  await browser.close();
+}
+
 async function mapSmoke(name) {
   const browser = await engines[name].launch(name === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {});
   const context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 879 } });
@@ -547,11 +633,11 @@ async function nightSmoke(name) {
 }
 
 for (const name of wanted) {
-  await standalone(name);
-  await mapSmoke(name);
-  await nightSmoke(name);
-  await run(name, 'direct');
-  if (name === 'chromium') await run(name, 'stream');
+  // Every scenario has a browser of its own: two lanes at the same time.
+  await Promise.all([
+    (async () => { await standalone(name); await mapSmoke(name); await atmosphereSmoke(name); await nightSmoke(name); })(),
+    (async () => { await run(name, 'direct'); if (name === 'chromium') await run(name, 'stream'); })(),
+  ]);
 }
 server.close();
 const failed = results.filter(r => !r.ok);
