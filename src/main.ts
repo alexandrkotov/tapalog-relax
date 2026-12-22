@@ -7,7 +7,7 @@ import { CATEGORIES, SOURCE_IDS, SOURCES, type Category, type SourceId } from '.
 import { builtinId, Collection } from './model/collection.ts';
 import { EVERY_AUTO, EVERY_STEPS, GAP_CHOICES, gapOf, isEpisodic, type Every, type Gap } from './audio/episodes.ts';
 import { DYNAMICS, keeperOf, MARKS, sleepGain, type Dynamics } from './audio/sleep.ts';
-import { ALL_NIGHT, ATTACKS, audible, DURATIONS, gapsOf, mixOf, type Recipe } from './model/recipe.ts';
+import { ALL_NIGHT, ATTACKS, audible, DURATIONS, gapsOf, mixOf, placesOf, type Recipe } from './model/recipe.ts';
 import { IdbRepository, MemoryRepository, type Repository } from './model/repository.ts';
 import { quickExample } from './model/scenes.ts';
 import { cleanSettings, CLOCK_COLORS, CLOCK_STEPS, clockPercent, detectLang, GESTURES, LANGS, NIGHT_AFTER, NIGHT_MODES, SETTINGS_META, type AppSettings, type Gesture, type NightAfter, type NightMode } from './model/settings.ts';
@@ -16,6 +16,8 @@ import { setupOffline, type BuildManifest, type OfflineControl, type OfflineStat
 import { deviceFacts, setNowPlaying, standalone, watchPlatform } from './platform/platform.ts';
 import { planFor, Session, type SessionInput } from './session/session.ts';
 import { ScreenKeeper } from './platform/wakelock.ts';
+import { SoundMap } from './ui/map.ts';
+import { cleanPlace, defaultPlace } from './audio/space.ts';
 import { clockText, digitOpacity, NightClock } from './ui/night.ts';
 import { icon, sceneArt, sourceIcon, sourceTint } from './ui/art.ts';
 import { $, clock, escape, h } from './ui/dom.ts';
@@ -47,6 +49,7 @@ let galleryPick = currentId;
 let category: Category | 'all' = 'all';
 let collectionTab: 'mine' | 'catalog' = 'mine';
 let comparing = false;
+let mixerTab: 'list' | 'map' = 'list';
 let dragging = false;
 /** One undo step per slider stroke (R38), taken when the value first moves. */
 let strokeMarked = false;
@@ -69,7 +72,7 @@ const nameOf = (id: string): string => {
 };
 const input = (): SessionInput => {
   const r = comparing ? col.original(currentId) : current();
-  return { mix: mixOf(r), gaps: gapsOf(r), dynamics: r.dynamics, master: settings.master, timer: r.timer, balance: settings.balance, autoResume: settings.resumeAfterCall };
+  return { mix: mixOf(r), gaps: gapsOf(r), dynamics: r.dynamics, places: placesOf(r), master: settings.master, timer: r.timer, balance: settings.balance, autoResume: settings.resumeAfterCall };
 };
 const saveSettings = () => col.putMeta(SETTINGS_META, settings);
 const apply = (glide: boolean | number = 0) => session.mixChanged(glide);
@@ -126,7 +129,10 @@ async function boot(): Promise<void> {
   setLang(settings.language === 'auto' ? detectLang(navigator.languages?.length ? navigator.languages : [navigator.language]) : settings.language);
   engine.setMode(settings.outputMode);
   session = new Session(engine, journal, store, input, speed);
-  engine.on(m => session.handle(m));
+  engine.on(m => {
+    session.handle(m);
+    if (m.type === 'status') map.status(m.status.phases);
+  });
   watchPlatform(journal, session);
   keeper = new ScreenKeeper(journal);
   night = new NightClock({
@@ -315,6 +321,26 @@ function stopCompare(): void {
   root.querySelector('#tracks')?.classList.remove('comparing');
 }
 
+// ---------- the map of sounds (R43, R44) ----------
+const map = new SoundMap(root, {
+  recipe: () => (comparing ? col.original(currentId) : current()),
+  place: (source, place, what) => {
+    edit(r => {
+      const l = r.layers.find(x => x.source === source);
+      if (!l) return;
+      if (place) l.place = place; else delete l.place;
+    });
+    journal.add('place', { source, by: what, move: place?.move ?? 'own', at: place?.at ?? undefined, speed: place?.speed });
+  },
+  hold: (source, at) => engine.hold(source, at),
+  phase: (source, phase) => engine.setPhase(source, phase),
+  playing: () => session.state === 'playing',
+  asleep: source => asleep(source),
+  busy: on => { dragging = on; },
+  render: () => render(),
+  seconds: n => t('timer.sec', { n }),
+});
+
 // ---------- rendering ----------
 function render(): void {
   if (!col) return;
@@ -391,6 +417,7 @@ function renderPanel(): void {
   root.querySelector('.scrim')!.classList.add('on');
   root.querySelector<HTMLElement>('.view')!.inert = true;
   if (opening) p.focus({ preventScroll: true });
+  map.wake();
 }
 
 const controlKey = (el: HTMLElement): string => el.id ? '#' + el.id
@@ -550,14 +577,15 @@ function mixerHtml(): string {
       ${everyHtml(l)}
      </div>`;
   };
-  return (col.conflicts.has(currentId) ? `<p class="notice-inline">${t('mixer.conflict')}</p>` : '') +
+  const tabs = `<div class="seg tabs">${(['list', 'map'] as const).map(k => `<button data-act="mtab" data-tab="${k}" aria-pressed="${mixerTab === k}">${t(('mixer.' + k) as MessageKey)}</button>`).join('')}</div>`;
+  return (col.conflicts.has(currentId) ? `<p class="notice-inline">${t('mixer.conflict')}</p>` : '') + tabs + (mixerTab === 'map' ? map.html(r) :
     `<div class="glass master"><span>${t('mixer.master')}</span>
       <input type="range" id="master" min="0" max="100" value="${settings.master}" aria-label="${t('mixer.master')}" aria-valuetext="${settings.master}%"><output id="masterOut">${settings.master}%</output></div>
     <div id="tracks" class="tracks">${r.layers.length ? r.layers.map(track).join('') : `<p class="mini">${t('mixer.empty')}</p>`}</div>
     <button class="glass wide" data-act="go" data-to="library">${t('mixer.add')}</button>
     <div class="glass"><p class="mini">${t('dynamics.title')}</p>
      <div class="seg thirds">${DYNAMICS.map(d => `<button data-act="dynamics" data-kind="${d}" aria-pressed="${r.dynamics === d}">${t(('dynamics.' + d) as MessageKey)}</button>`).join('')}</div>
-     <p class="mini seghint" id="dynamicsHint">${t(('dynamics.' + r.dynamics + '.note') as MessageKey)}</p></div>
+     <p class="mini seghint" id="dynamicsHint">${t(('dynamics.' + r.dynamics + '.note') as MessageKey)}</p></div>`) + `
     <div class="edit-row">
      <button class="icon round" data-act="undo" aria-label="${t('mixer.undo')}" ${col.canUndo(currentId) ? '' : 'disabled'}>${icon('undo')}</button>
      <div class="center" ${dirty ? '' : 'hidden'}><button class="chip compare" id="compare"><span>${t('mixer.compare')}</span></button><div class="hint">${t('mixer.compareHint')}</div></div>
@@ -905,10 +933,12 @@ function moreSheet(id: string): void {
 
 // ---------- events (delegated) ----------
 root.addEventListener('click', e => {
+  if (col && map.click(e.target as Element)) return;
   const el = (e.target as Element).closest<HTMLElement>('[data-act]');
   if (!el || (el as HTMLButtonElement).disabled || !col) return;
   const d = el.dataset;
   switch (d.act) {
+    case 'mtab': mixerTab = d.tab as 'list' | 'map'; render(); root.querySelector('.pbody')?.scrollTo(0, 0); break;
     case 'go': go(d.to as Screen); break;
     case 'pick': galleryPick = d.id!; render(); break;
     case 'open': switchTo(galleryPick); screen = 'player'; render(); break;
@@ -1019,6 +1049,7 @@ root.addEventListener('change', e => {
     dragging = false;
     if (!keyHeld) strokeMarked = false;
     if (el.id === 'master') saveSettings();
+    if (el.id === 'mapSpeed') journal.add('place', { source: map.source, move: 'speed', speed: Number(el.value) });
     if (el.dataset.level) journal.add('level', { source: el.dataset.level, level: Number(el.value) });
     render();
   }
@@ -1044,8 +1075,9 @@ for (const type of ['pointerup', 'pointercancel'] as const) addEventListener(typ
 root.addEventListener('keydown', e => {
   const el = e.target as HTMLElement;
   if (e.key === 'Escape' && isPanel(screen)) { go('player'); return; }
+  map.key(e);
   if (el.id === 'compare' && (e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); startCompare(); }
-  if (el.matches('input[data-level]') && !e.repeat && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) { keyHeld = true; strokeMarked = false; }
+  if (el.matches('input[data-level],#mapSpeed') && !e.repeat && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) { keyHeld = true; strokeMarked = false; }
 });
 root.addEventListener('keyup', e => { keyHeld = false; if ((e.target as HTMLElement).id === 'compare') stopCompare(); });
 root.addEventListener('contextmenu', e => { if ((e.target as Element).closest('#compare')) e.preventDefault(); });
@@ -1062,6 +1094,19 @@ root.addEventListener('input', e => {
     root.querySelector('#masterOut')!.textContent = settings.master + '%';
     el.setAttribute('aria-valuetext', settings.master + '%');
     apply();
+    return;
+  }
+  if (el.id === 'mapSpeed' && map.source) {
+    const id = map.source, speed = el.valueAsNumber;
+    dragging = true;
+    if (!strokeMarked) { strokeMarked = true; col.mark(currentId); }
+    edit(r => {
+      const l = r.layers.find(x => x.source === id);
+      if (!l) return;
+      const place = cleanPlace(id, { ...(l.place ?? defaultPlace(id)), speed });
+      if (place) l.place = place; else delete l.place;
+    }, false);
+    map.speed();
     return;
   }
   const src = el.dataset.level as SourceId | undefined;

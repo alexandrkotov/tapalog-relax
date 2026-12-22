@@ -11,6 +11,7 @@ import { extendPlan, gainAt, makePlan, type Plan } from './envelope.ts';
 import { EPISODIC, isEpisodic, type CallsId, type CallVoice, type Gaps, type ThunderVoice } from './episodes.ts';
 import { NatureMix, RATE, seeded, smoothstep } from './nature.ts';
 import { DYNAMICS_SPEC, forestHush, keeperOf, mayBegin, sleepGain, sleepStretch, SWINGING, type Dynamics } from './sleep.ts';
+import { INNER, isAround, kindOf, periodOf, PHASE, placeAt, spread, type Place, type Places, type Point } from './space.ts';
 import { silentMix, type CoreState, type CoreStatus, type MixLevels } from './protocol.ts';
 import { createVoice, EXTRA_SOURCES, LOOPS, LoopVoice, SOURCE_IDS, type LoopId, type SourceId, type Voice } from './sources.ts';
 
@@ -59,6 +60,8 @@ interface Ramp { from: number; to: number; pos: number; len: number }
 /** Position of each source in the level arrays. */
 const AT = Object.fromEntries(SOURCE_IDS.map((id, k) => [id, k])) as Record<SourceId, number>;
 const FOREST = AT.forest, RAIN = AT.rain, OCEAN = AT.ocean;
+/** In the order of NatureMix.space. */
+const BEDS = [RAIN, OCEAN, FOREST];
 
 export class EngineCore {
   readonly nature: NatureMix;
@@ -71,7 +74,24 @@ export class EngineCore {
   private readonly asleep = new Float64Array(SOURCE_IDS.length).fill(1);
   private readonly swells: (Swell | null)[];
   private readonly at = EXTRA_SOURCES.map(id => SOURCE_IDS.indexOf(id));
+  // The map (R43, R44), by position in SOURCE_IDS. A sound that was never given
+  // a place is not in `spatial` and is computed exactly as before.
+  private readonly places: (Place | null)[] = SOURCE_IDS.map(() => null);
+  private readonly held: (Point | null)[] = SOURCE_IDS.map(() => null);
+  private readonly phase = new Float64Array(SOURCE_IDS.length).fill(PHASE);
+  /** Phase added every 64 frames. */
+  private readonly pace = new Float64Array(SOURCE_IDS.length);
+  /** Four gains a source (see spread), and where they are heading. */
+  private readonly space = Float64Array.from({ length: 4 * SOURCE_IDS.length }, (_, k) => (k % 4 === 0 || k % 4 === 3 ? 1 : 0));
+  private readonly spaceTo = Float64Array.from(this.space);
+  private readonly spatial = new Uint8Array(SOURCE_IDS.length);
+  private readonly bed = new Float64Array(12);
+  private readonly spot = new Float64Array(2);
+  /** Blocks left of a slower move to new places, with a change of the scene. */
+  private moving = 0;
   private spec = DYNAMICS_SPEC.natural;
+  /** Episodes with a place on the map have their side from it. */
+  private onSpot = { ...DYNAMICS_SPEC.natural, side: 0 };
   private depth = 1;
   private swing = 0;
   /** Never goes back within a session: what fell asleep stays so after +15 (R48). */
@@ -130,7 +150,68 @@ export class EngineCore {
   /** How lively the sounds are (R42); steady ones glide to it over seconds. */
   setDynamics(d: Dynamics): void {
     this.spec = DYNAMICS_SPEC[d];
-    for (const id of EPISODIC) this.episodes(id).variety = this.spec;
+    this.onSpot = { ...this.spec, side: 0 };
+    this.sides();
+  }
+
+  private sides(): void {
+    for (const id of EPISODIC) {
+      const k = AT[id], p = this.places[k];
+      this.episodes(id).variety = p && !isAround(id, p) ? this.onSpot : this.spec;
+    }
+  }
+
+  /** Places of the composition's sounds (R43). glide: seconds, with a change of the scene. */
+  setPlaces(places: Places, glide = 0): void {
+    for (const id of SOURCE_IDS) {
+      const p = places[id];
+      if (!p) continue;
+      const k = AT[id];
+      this.places[k] = p;
+      this.pace[k] = kindOf(id, p) ? SLOW / RATE / periodOf(id, p) : 0;
+    }
+    if (glide > 0) this.moving = Math.round(glide * RATE / SLOW);
+    this.sides();
+  }
+
+  /** A sound under the finger follows it; null lets it go. */
+  hold(id: SourceId, at: Point | null): void {
+    this.held[AT[id]] = at;
+  }
+
+  setPhase(id: SourceId, phase: number): void {
+    if (Number.isFinite(phase)) this.phase[AT[id]] = ((phase % 1) + 1) % 1;
+  }
+
+  /** Every 64 frames: one step along each path, and the gains of that place. */
+  private walk(fresh = false): void {
+    const { places, held, phase, pace, space, spaceTo, spatial, spot } = this;
+    const coef = slowCoef(this.moving > 0 ? 1 : 0.05);
+    if (this.moving > 0) this.moving--;
+    let beds = false;
+    for (let k = 0; k < places.length; k++) {
+      const p = places[k];
+      if (!p) continue;
+      const id = SOURCE_IDS[k], h = held[k];
+      if (!h && !fresh) { phase[k] += pace[k]; if (phase[k] >= 1) phase[k] -= 1; }
+      if (this.level[k] <= 1e-6 && this.target[k] === 0 && !fresh) continue;
+      let around: boolean;
+      if (h) { spot[0] = h[0]; spot[1] = h[1]; around = Math.hypot(h[0], h[1]) < INNER; }
+      else { around = isAround(id, p); if (!around) placeAt(id, p, phase[k], spot); }
+      const q = 4 * k;
+      spread(id, around, spot[0], spot[1], spaceTo, q);
+      const snap = fresh || this.level[k] <= 1e-6;
+      let plain = true;
+      for (let c = q; c < q + 4; c++) {
+        const d = spaceTo[c] - space[c];
+        space[c] = snap || Math.abs(d) < 1e-6 ? spaceTo[c] : space[c] + d * coef;
+        if (space[c] !== (c === q || c === q + 3 ? 1 : 0)) plain = false;
+      }
+      spatial[k] = plain ? 0 : 1;
+    }
+    for (const k of BEDS) if (spatial[k]) beds = true;
+    if (beds) for (let b = 0; b < 3; b++) for (let c = 0; c < 4; c++) this.bed[4 * b + c] = space[4 * BEDS[b] + c];
+    this.nature.space = beds ? this.bed : null;
   }
 
   /** Sleep and dynamics for the next 64 frames. fresh: a new session starts from its own values. */
@@ -189,6 +270,8 @@ export class EngineCore {
     this.nextTick = 60;
     this.progress = 0;
     this.slow(0, true);
+    this.moving = 0;
+    this.walk(true);
     this.state = plan.end > 0 ? 'playing' : 'ended';
   }
 
@@ -287,6 +370,7 @@ export class EngineCore {
       limited: this.limited,
       rendered: this.rendered,
       sleep: this.progress,
+      phases: Array.from(this.phase),
     };
   }
 
@@ -342,7 +426,7 @@ export class EngineCore {
         }
       }
 
-      if ((this.rendered & (SLOW - 1)) === 0) this.slow(t);
+      if ((this.rendered & (SLOW - 1)) === 0) { this.slow(t); if (state === 'playing') this.walk(); }
       const lv = this.level, tg = this.target, ramps = this.ramps, scale = this.scale;
       if (!this.settled) {
         this.settled = true;
@@ -379,8 +463,15 @@ export class EngineCore {
         if (heard <= 1e-6) continue;
         const voice = voices[v];
         voice.next();
-        xl += voice.left * heard;
-        xr += voice.right * heard;
+        const s = this.at[v];
+        if (this.spatial[s]) {
+          const a = voice.left * heard, b = voice.right * heard, m = this.space, q = 4 * s;
+          xl += a * m[q] + b * m[q + 1];
+          xr += a * m[q + 2] + b * m[q + 3];
+        } else {
+          xl += voice.left * heard;
+          xr += voice.right * heard;
+        }
       }
       nature.next(lv[RAIN] * scale[RAIN], lv[OCEAN] * scale[OCEAN], lv[FOREST] * scale[FOREST], xl, xr, xw, this.balance);
       const gate = this.gatePos === 1 ? 1 : this.gatePos * this.gatePos * (3 - 2 * this.gatePos);

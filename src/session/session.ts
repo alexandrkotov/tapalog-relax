@@ -5,6 +5,7 @@
 import { makePlan, type Plan } from '../audio/envelope.ts';
 import type { Gaps } from '../audio/episodes.ts';
 import type { Dynamics } from '../audio/sleep.ts';
+import type { Places } from '../audio/space.ts';
 import type { CoreStatus, FromWorklet, MixLevels } from '../audio/protocol.ts';
 import { SCENE_GLIDE_SECONDS } from '../audio/core.ts';
 import type { TimerConfig } from '../model/recipe.ts';
@@ -16,6 +17,8 @@ export interface SessionInput {
   /** Pauses of the episodic sounds (R45). */
   gaps: Gaps;
   dynamics: Dynamics;
+  /** Where the sounds are and how they move (R43, R44). */
+  places: Places;
   /** 0…100 */
   master: number;
   timer: TimerConfig;
@@ -48,6 +51,7 @@ export interface EnginePort {
   setMix(mix: MixLevels, glide?: number): void;
   setGaps(gaps: Gaps): void;
   setDynamics(dynamics: Dynamics): void;
+  setPlaces(places: Places, glide?: number): void;
   setBalance(on: boolean): void;
   setMaster(master: number): void;
   pause(): void;
@@ -188,6 +192,7 @@ export class Session {
     const now = this.input();
     this.engine.setGaps(now.gaps);
     this.engine.setDynamics(now.dynamics);
+    this.engine.setPlaces(now.places);
     this.engine.start(runId, this.plan, now.mix, this.masterOf(now), this.speed, now.balance);
     this.journal.add(night ? 'start-night' : 'start', { runId, minutes: night ? NIGHT_MINUTES : s.timer.minutes, plan: this.plan, mix: compact(now.mix), master: now.master, played: Math.round(this.masterOf(now) * 100), balance: now.balance, speed: this.speed });
     this.writeMarker(0);
@@ -242,6 +247,7 @@ export class Session {
     const seconds = glide === true ? SCENE_GLIDE_SECONDS : typeof glide === 'number' ? glide : 0;
     this.engine.setGaps(s.gaps);
     this.engine.setDynamics(s.dynamics);
+    this.engine.setPlaces(s.places, this.state === 'playing' ? seconds : 0);
     this.engine.setMix(s.mix, this.state === 'playing' ? seconds : 0);
     this.engine.setMaster(this.masterOf(s));
     this.engine.setBalance(s.balance);

@@ -58,6 +58,11 @@ export class NatureMix {
   /** Share of the forest played through a low-pass (R47): its birds go quiet, the leaves stay. */
   hush = 0;
   private readonly soft = [0, 0, 0, 0];
+  /**
+   * Gains of rain, surf and forest on the map (R43), four each: left→left,
+   * right→left, left→right, right→right. null = none was moved: P0 as it is.
+   */
+  space: Float64Array | null = null;
 
   constructor(
     private readonly random: () => number,
@@ -115,7 +120,13 @@ export class NatureMix {
     const center = rainGain * rainfall + ocean * surf * this.swell * 1.8; // P0 operand order: keeps bit-exact output
     const gain = balance ? 0.72 / Math.max(1, rainGain + ocean + forest + extraWeight) : 0.72;
 
+    const m = this.space;
     let l = center, r = center;
+    if (m) {
+      const wet = rainGain * rainfall, sea = ocean * surf * this.swell * 1.8;
+      l = wet * (m[0] + m[1]) + sea * (m[4] + m[5]);
+      r = wet * (m[2] + m[3]) + sea * (m[6] + m[7]);
+    }
     const rec = this.recording;
     if (rec) {
       // The loop keeps running while the forest is muted, so toggling it
@@ -124,8 +135,12 @@ export class NatureMix {
         const s = this.soft, x = rec[this.cursor] / 32768, y = rec[this.cursor + 1] / 32768, wet = this.hush;
         s[0] += (x - s[0]) * HUSH; s[1] += (s[0] - s[1]) * HUSH;
         s[2] += (y - s[2]) * HUSH; s[3] += (s[2] - s[3]) * HUSH;
-        l += forest * (x + (s[1] - x) * wet);
-        r += forest * (y + (s[3] - y) * wet);
+        const a = forest * (x + (s[1] - x) * wet), b = forest * (y + (s[3] - y) * wet);
+        if (m) { l += a * m[8] + b * m[9]; r += a * m[10] + b * m[11]; } else { l += a; r += b; }
+      } else if (forest && m) {
+        const a = forest * rec[this.cursor] / 32768, b = forest * rec[this.cursor + 1] / 32768;
+        l += a * m[8] + b * m[9];
+        r += a * m[10] + b * m[11];
       } else if (forest) {
         l += forest * rec[this.cursor] / 32768;
         r += forest * rec[this.cursor + 1] / 32768;

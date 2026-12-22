@@ -2,6 +2,7 @@
 import type { Plan } from './envelope.ts';
 import type { CallsId, Gaps } from './episodes.ts';
 import type { Dynamics } from './sleep.ts';
+import type { Places, Point } from './space.ts';
 import { SOURCE_IDS, type LoopId, type SourceId } from './sources.ts';
 
 /** Effective channel levels 0…1 (a muted or absent channel is sent as 0). */
@@ -19,6 +20,9 @@ export type ToWorklet =
   | { type: 'calls'; source: CallsId; pcm: Int16Array }
   | { type: 'gaps'; gaps: Gaps }
   | { type: 'dynamics'; dynamics: Dynamics }
+  | { type: 'places'; places: Places; glide?: number }
+  | { type: 'hold'; source: SourceId; at: Point | null }
+  | { type: 'phase'; source: SourceId; phase: number }
   | { type: 'start'; runId: number; plan: Plan; mix: MixLevels; master: number; speed: number; balance: boolean }
   | { type: 'mix'; mix: MixLevels; glide?: number }
   | { type: 'balance'; on: boolean }
@@ -38,6 +42,8 @@ export interface CoreStatus {
   envelope: number;
   /** How far nature has fallen asleep, 0…1 of the timer (R47); 0 while off. */
   sleep: number;
+  /** Where each sound is on its path, 0…1, in the order of SOURCE_IDS (R44). */
+  phases: number[];
   /** Highest absolute sample before the peak limiter, this run. */
   peak: number;
   /** Frames where the limiter reduced gain, this run. */

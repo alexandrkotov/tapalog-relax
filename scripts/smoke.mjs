@@ -129,6 +129,7 @@ async function run(name, mode) {
     await page.fill('[data-level="rain"]', '20');
     await page.dispatchEvent('[data-level="rain"]', 'change');
     step('level change makes a draft', await page.isVisible('.draft-row') && (await text('#pct-rain')) === '20%');
+    await page.locator('#compare').scrollIntoViewIfNeeded();
     const box = await page.locator('#compare').boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
@@ -333,6 +334,95 @@ async function standalone(name) {
   await browser.close();
 }
 
+// The map of sounds (R43, R44) at the normal speed of the clock.
+async function mapSmoke(name) {
+  const browser = await engines[name].launch(name === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {});
+  const context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 879 } });
+  const page = await context.newPage(), errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  const step = (s, ok, info = '') => {
+    results.push({ label: name + '/map', s, ok });
+    console.log((ok ? 'ok  ' : 'FAIL') + ' ' + name + '/map · ' + s + (info ? ' · ' + info : ''));
+  };
+  const text = async sel => (await page.locator(sel).innerText()).trim();
+  try {
+    await page.goto(base);
+    await page.click('[data-act="pick"][data-id="scene:cabin"]');
+    await page.click('[data-act="open"]');
+    await page.click('#play');
+    await waitFor(page, 'worklet-ready');
+    await page.click('.dock [data-to="mixer"]');
+    await page.waitForTimeout(450);
+    // R43, R44: the map; rain is moved to the left and back into the middle.
+    await page.click('[data-act="mtab"][data-tab="map"]');
+    await page.waitForTimeout(300);
+    // The panel may scroll between two steps: the map is measured anew each time.
+    let area, R;
+    const measure = async () => { area = await page.locator('#map').boundingBox(); R = area.width / 2; };
+    const drag = async (id, x, y) => {
+      await page.locator('#map').scrollIntoViewIfNeeded();
+      await measure();
+      const b = await page.locator(`[data-pin="${id}"]`).boundingBox();
+      await page.mouse.move(b.x + 22, b.y + 22);
+      await page.mouse.down();
+      await page.mouse.move(area.x + R + x * R, area.y + R + y * R, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(350);
+    };
+    const around = await page.textContent('#mapWhere');
+    await drag('rain', -0.8, 0.1);
+    const aside = await page.textContent('#mapWhere');
+    const still = await page.$eval('#mapPath', n => n.childElementCount);
+    step('map: rain all around, then to the left; no path while it stays', around === 'вокруг вас' && aside === 'слева, далеко' && still === 0, around + ' → ' + aside);
+    await page.click('[data-map="route"]');
+    await page.click('[data-route="arc"]');
+    await page.waitForTimeout(100);
+    const arrow = () => page.$eval('#mapPath .arrow', n => n.getAttribute('transform'));
+    const pinAt = id => page.$eval(`[data-pin="${id}"]`, n => n.style.transform);
+    const [p1, a1] = [await pinAt('rain'), await arrow()];
+    await page.fill('#mapSpeed', '100');
+    await page.dispatchEvent('#mapSpeed', 'change');
+    await page.waitForTimeout(1200);
+    step('map: a route moves the icon while it plays', p1 !== await pinAt('rain') && (await text('#mapPeriod')) === 'Туда и обратно за 15 с', await text('#mapPeriod'));
+    await page.waitForFunction(from => document.querySelector('#mapPath .arrow')?.getAttribute('transform') !== from, a1, { timeout: 9000 });
+    step('map: the arrows turn on the way back', true);
+    await page.click('[data-map="draw"]');
+    await measure();
+    step('map: «Рисовать» shows the whole map', area.y > 0 && area.y + area.height <= 879);
+    await page.mouse.move(area.x + R * 0.4, area.y + R * 0.5);
+    await page.mouse.down();
+    for (let i = 1; i <= 24; i++) await page.mouse.move(area.x + R * (0.4 + 1.2 * i / 24), area.y + R * (0.5 + 0.15 * Math.sin(i / 3)));
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    const drawn = await page.getAttribute('[data-map="draw"]', 'aria-pressed');
+    const places = (await journal(page)).filter(e => e.ev === 'place').map(e => e.data.by);
+    step('map: a way drawn by hand', drawn === 'true' && places.at(-1) === 'draw', places.join());
+    await page.click('[data-map="reset"]');
+    step('map: put back', (await page.textContent('#mapWhere')) === 'вокруг вас' && !(await page.isVisible('[data-map="reset"]')));
+    await page.click('[data-act="undo"]');
+    step('map: undo brings the drawn way back', (await page.getAttribute('[data-map="draw"]', 'aria-pressed')) === 'true');
+    for (let i = 0; i < 5; i++) await page.click('[data-act="undo"]');
+    step('map: undo takes back each change', !(await page.isVisible('.draft-row')) && (await page.textContent('#mapWhere')) === 'вокруг вас');
+    // A saved place comes back after a restart.
+    await drag('fire', 0.8, 0.1);
+    await page.click('[data-act="save"]');
+    await page.waitForTimeout(300);
+    await page.reload();
+    await page.waitForSelector('.view[data-screen="player"]');
+    await page.click('.dock [data-to="mixer"]');
+    await page.click('[data-act="mtab"][data-tab="map"]');
+    await page.click('[data-pin="fire"]');
+    step('map: a saved place is kept', (await page.textContent('#mapWhere')) === 'справа, далеко', await page.textContent('#mapWhere'));
+    await page.click('#npClose');
+    await page.waitForTimeout(500);
+    step('map: closed, it draws no more', !(await page.$('#map')) && errors.length === 0, errors.join(' | '));
+  } catch (error) {
+    step('exception', false, String(error).split('\n').slice(0, 6).join(' / '));
+  } finally {
+    await browser.close();
+  }
+}
+
 // P3 night clock: settings preview, gestures on the accelerated scale.
 async function nightSmoke(name) {
   const browser = await engines[name].launch(name === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {});
@@ -458,6 +548,7 @@ async function nightSmoke(name) {
 
 for (const name of wanted) {
   await standalone(name);
+  await mapSmoke(name);
   await nightSmoke(name);
   await run(name, 'direct');
   if (name === 'chromium') await run(name, 'stream');

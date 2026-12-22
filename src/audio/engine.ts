@@ -11,8 +11,9 @@ import type { Plan } from './envelope.ts';
 import { CALLS, type Gaps } from './episodes.ts';
 import { FOREST_FRAMES, readLoop, RATE } from './nature.ts';
 import type { Dynamics } from './sleep.ts';
+import type { Places, Point } from './space.ts';
 import type { FromWorklet, MixLevels, ToWorklet } from './protocol.ts';
-import { LOOPS } from './sources.ts';
+import { LOOPS, SOURCE_IDS, type SourceId } from './sources.ts';
 import workletUrl from './worklet.ts?worker&url';
 import forestUrl from '../../p0/greenfield.wav?url';
 import fanUrl from '../assets/fan.wav?url';
@@ -49,6 +50,8 @@ export class AudioEngine {
   private requestedRate = RATE;
   private _mode: OutputMode;
   forestLoaded = false;
+  /** Where the sounds are on their paths: a new worklet goes on from there. */
+  private readonly phases = new Map<SourceId, number>();
 
   constructor(mode: OutputMode) {
     this._mode = mode;
@@ -165,7 +168,12 @@ export class AudioEngine {
       numberOfOutputs: 1,
       outputChannelCount: [2],
     });
-    node.port.onmessage = (event: MessageEvent<FromWorklet>) => this.emit(event.data);
+    node.port.onmessage = (event: MessageEvent<FromWorklet>) => {
+      const m = event.data;
+      if (m.type === 'status') m.status.phases.forEach((phase, k) => this.phases.set(SOURCE_IDS[k], phase));
+      this.emit(m);
+    };
+    for (const [source, phase] of this.phases) this.post({ type: 'phase', source, phase }, node);
     if (pcm) {
       const copy = pcm.slice();
       this.post({ type: 'forest', pcm: copy }, node, [copy.buffer]);
@@ -202,6 +210,13 @@ export class AudioEngine {
   setMix(mix: MixLevels, glide = 0): void { this.post({ type: 'mix', mix, glide }); }
   setGaps(gaps: Gaps): void { this.post({ type: 'gaps', gaps }); }
   setDynamics(dynamics: Dynamics): void { this.post({ type: 'dynamics', dynamics }); }
+  setPlaces(places: Places, glide = 0): void { this.post({ type: 'places', places, glide }); }
+  /** Under the finger on the map; null = let go. */
+  hold(source: SourceId, at: Point | null): void { this.post({ type: 'hold', source, at }); }
+  setPhase(source: SourceId, phase: number): void {
+    this.phases.set(source, phase);
+    this.post({ type: 'phase', source, phase });
+  }
   setBalance(on: boolean): void { this.post({ type: 'balance', on }); }
   setMaster(master: number): void { this.post({ type: 'master', master }); }
   pause(): void { this.post({ type: 'pause' }); }

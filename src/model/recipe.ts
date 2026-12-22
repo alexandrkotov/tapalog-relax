@@ -4,6 +4,7 @@
 
 import { cleanEvery, EPISODIC, EVERY_AUTO, gapOf, isEpisodic, type Every, type Gaps } from '../audio/episodes.ts';
 import { FADE_TYPES, type FadeType } from '../audio/envelope.ts';
+import { cleanPlace, defaultPlace, type Place, type Places } from '../audio/space.ts';
 import { isDynamics, type Dynamics } from '../audio/sleep.ts';
 import { silentMix, type MixLevels } from '../audio/protocol.ts';
 import { isSourceId, type SourceId } from '../audio/sources.ts';
@@ -19,6 +20,8 @@ export interface Layer {
   on: boolean;
   /** How often an episodic sound comes (R45); absent = automatic. */
   every?: Every;
+  /** Where it is on the map and how it moves (R43, R44); absent = its own way. */
+  place?: Place;
 }
 
 export interface TimerConfig {
@@ -72,7 +75,8 @@ export function cleanRecipe(x: unknown, fallbackScene: SceneId = 'lake'): Recipe
     const l = raw as Partial<Layer>;
     if (!isSourceId(l.source) || layers.some(k => k.source === l.source)) continue;
     const every = isEpisodic(l.source) ? cleanEvery(l.every) : undefined;
-    layers.push({ source: l.source, level: level(l.level, 50), on: typeof l.on === 'boolean' ? l.on : true, ...(every === undefined ? {} : { every }) });
+    const place = cleanPlace(l.source, l.place);
+    layers.push({ source: l.source, level: level(l.level, 50), on: typeof l.on === 'boolean' ? l.on : true, ...(every === undefined ? {} : { every }), ...(place ? { place } : {}) });
   }
   return { scene: isSceneId(r.scene) ? r.scene : fallbackScene, layers, timer: cleanTimer(r.timer), dynamics: isDynamics(r.dynamics) ? r.dynamics : 'natural' };
 }
@@ -82,7 +86,8 @@ export function cloneRecipe(r: Recipe): Recipe {
 }
 
 export function sameRecipe(a: Recipe, b: Recipe): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  // Cleaned first: the order in which optional fields were set must not count.
+  return JSON.stringify(cleanRecipe(a)) === JSON.stringify(cleanRecipe(b));
 }
 
 /** Levels for the engine: muted or absent layers are zero. */
@@ -97,6 +102,13 @@ export function gapsOf(r: Recipe): Gaps {
   const gaps: Gaps = { ...EVERY_AUTO };
   for (const id of EPISODIC) gaps[id] = gapOf(id, r.layers.find(l => l.source === id)?.every);
   return gaps;
+}
+
+/** Places for the engine and the map: of every sound in the composition. */
+export function placesOf(r: Recipe): Places {
+  const places: Places = {};
+  for (const l of r.layers) places[l.source] = l.place ?? defaultPlace(l.source);
+  return places;
 }
 
 export function audible(r: Recipe): boolean {

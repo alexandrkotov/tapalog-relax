@@ -33,6 +33,9 @@ class RelaxProcessor extends AudioWorkletProcessor {
         case 'calls': this.core.setCalls(m.source, m.pcm); break;
         case 'gaps': this.core.setGaps(m.gaps); break;
         case 'dynamics': this.core.setDynamics(m.dynamics); break;
+        case 'places': this.core.setPlaces(m.places, m.glide); break;
+        case 'hold': this.core.hold(m.source, m.at); break;
+        case 'phase': this.core.setPhase(m.source, m.phase); break;
         case 'start': this.core.start(m.runId, m.plan, m.mix, m.master, m.speed, m.balance); break;
         case 'mix': this.core.setMix(m.mix, m.glide); break;
         case 'balance': this.core.setBalance(m.on); break;

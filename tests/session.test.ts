@@ -1,5 +1,6 @@
 // T07 (interruptions) and T08 (restart without sound) at the session level,
 // plus the local journal. A fake engine replaces AudioContext.
+import type { Places } from '../src/audio/space.ts';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { makePlan, type Plan } from '../src/audio/envelope.ts';
 import type { CoreStatus, MixLevels } from '../src/audio/protocol.ts';
@@ -23,6 +24,8 @@ class FakeEngine implements EnginePort {
   gaps: Gaps[] = [];
   setGaps(gaps: Gaps) { this.gaps.push(gaps); }
   dynamics: string[] = [];
+  places: Places[] = [];
+  setPlaces(p: Places) { this.places.push(p); }
   setDynamics(d: string) { this.dynamics.push(d); }
   setBalance() { this.calls.push('balance'); }
   setMaster() { this.calls.push('master'); }
@@ -35,7 +38,7 @@ class FakeEngine implements EnginePort {
 }
 
 function status(runId: number, t: number, state: CoreStatus['state'] = 'playing'): CoreStatus {
-  return { runId, state, t, end: 300, envelope: 1, peak: 0.5, limited: 0, rendered: 0, sleep: 0 };
+  return { runId, state, t, end: 300, envelope: 1, peak: 0.5, limited: 0, rendered: 0, sleep: 0, phases: [] };
 }
 
 let store: MemoryStore, journal: Journal, engine: FakeEngine, settings: SessionInput;
@@ -45,7 +48,7 @@ beforeEach(() => {
   store = new MemoryStore();
   journal = new Journal(store);
   engine = new FakeEngine();
-  settings = { mix: { ...silentMix(), forest: 1, rain: 0.5 }, gaps: EVERY_AUTO, dynamics: 'natural', master: 100, timer: { ...defaultTimer(), minutes: 5 }, balance: true };
+  settings = { mix: { ...silentMix(), forest: 1, rain: 0.5 }, gaps: EVERY_AUTO, dynamics: 'natural', places: {}, master: 100, timer: { ...defaultTimer(), minutes: 5 }, balance: true };
 });
 
 describe('Call announced as a lock-screen pause (iPhone, 16.12.2026)', () => {
@@ -105,6 +108,9 @@ describe('Session transport', () => {
     settings.dynamics = 'dynamic';
     s.mixChanged();
     expect(engine.dynamics.slice(-2)).toEqual(['natural', 'dynamic']);
+    settings.places = { rain: { move: 'still', at: [-0.8, 0], speed: 50 } };
+    s.mixChanged();
+    expect(engine.places.at(-1)!.rain!.at).toEqual([-0.8, 0]);
   });
   test('a session on pause does not go on into silence when every sound was taken out', async () => {
     const s = make();
