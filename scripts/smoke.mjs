@@ -847,6 +847,7 @@ async function shareSmoke(name) {
     step('on an iPhone in Safari: how to bring it into the home-screen app', text.includes('Add by link') && !(await b.evaluate(() => location.hash)));
     await b.click('#giftOk');
     await b.waitForSelector('.view[data-screen="player"]');
+    step('saved in Safari: told that the home-screen app does not have it', await toast(b, 'saved here, in Safari'));
     step('saved and opened, still silent', (await names(b)).join() === 'Лесной домик' && !(await journal(b)).some(e => e.ev === 'start'));
     await b.reload();
     await b.waitForSelector('.dock');

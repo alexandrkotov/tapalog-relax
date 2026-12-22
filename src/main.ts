@@ -1454,7 +1454,9 @@ function showShared(text: string): boolean {
         for (let n = 1; names.has(as); n++) as = t('backup.name', { name: name.slice(0, 60) }) + (n > 1 ? ' ' + n : '');
         id = col.create(as, recipe).id;
         journal.add('share-saved', { id });
-        notice(t('share.added', { name: as }));
+        // Saved in Safari it would be looked for in the home-screen app in vain.
+        if (elsewhere) notice(t('share.addedSafari', { name: as }), '', [t('share.copy'), () => copyLink(shareLink({ name: as, recipe }, location.href))], true);
+        else notice(t('share.added', { name: as }));
       }
       // What sounds now goes on; the new one waits in the collection.
       if (session.active) { render(); return; }
