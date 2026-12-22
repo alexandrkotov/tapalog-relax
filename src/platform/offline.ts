@@ -32,9 +32,14 @@ export interface OfflineControl {
   verify(): Promise<void>;
   /** Download the missing files of this build into its cache (T10). */
   restore(): Promise<void>;
+  /** Back in the app: a home-screen app may stay in memory for weeks without a start. */
+  refresh(): void;
 }
 
-const NONE: OfflineControl = { verify: async () => {}, restore: async () => {} };
+/** Asking for a new build again, not sooner than this. */
+const ASK_AGAIN_MS = 60_000;
+
+const NONE: OfflineControl = { verify: async () => {}, restore: async () => {}, refresh: () => {} };
 
 export function setupOffline(journal: Journal, hooks: OfflineHooks, canReload: () => boolean): OfflineControl {
   if (import.meta.env.DEV) { hooks.onState('dev'); return NONE; }
@@ -73,6 +78,7 @@ export function setupOffline(journal: Journal, hooks: OfflineHooks, canReload: (
     }
     await verify();
   };
+  let refresh = () => {};
   // register() also asks the network for a newer sw.js. Without network iOS
   // answers that with a system alert ("Turn Off Airplane Mode…", P2 iPhone
   // run 11), so offline the existing registration is used and the update
@@ -106,6 +112,15 @@ export function setupOffline(journal: Journal, hooks: OfflineHooks, canReload: (
         }
       });
     });
+    let asked = Date.now();
+    refresh = () => {
+      // Never next to a playing session, and not without a network (see above).
+      if (!canReload() || !navigator.onLine) return;
+      if (reg.waiting && navigator.serviceWorker.controller) { offer(reg.waiting); return; }
+      if (Date.now() - asked < ASK_AGAIN_MS) return;
+      asked = Date.now();
+      reg.update().catch(() => {});
+    };
     return navigator.serviceWorker.ready.then(verify);
   }).catch(error => {
     journal.add('sw-error', { message: String(error) });
@@ -119,5 +134,5 @@ export function setupOffline(journal: Journal, hooks: OfflineHooks, canReload: (
     reloading = true;
     location.reload();
   });
-  return { verify, restore };
+  return { verify, restore, refresh: () => refresh() };
 }

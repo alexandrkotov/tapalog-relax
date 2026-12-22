@@ -229,7 +229,7 @@ async function boot(): Promise<void> {
   addEventListener('online', () => { checkPc(); void offlineControl?.verify(); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') { if (comparing) stopCompare(); void col.flush(); }
-    else { checkPc(); live(); clockScene(); }
+    else { checkPc(); live(); clockScene(); offlineControl?.refresh(); }
   });
   addEventListener('pagehide', () => { void col.flush(); });
   addEventListener('blur', () => { if (comparing) stopCompare(); });

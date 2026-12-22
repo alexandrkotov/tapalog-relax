@@ -1118,7 +1118,73 @@ async function catalogSmoke(name) {
   await browser.close();
 }
 
-const scenarios = { backup: backupSmoke, share: shareSmoke, own: ownSmoke, scene: sceneSmoke, map: mapSmoke, night: nightSmoke, atmosphere: atmosphereSmoke, catalog: catalogSmoke };
+/** A new build while the app stays in memory, as on the home screen (R27). */
+async function updateSmoke(name) {
+  if (name !== 'chromium') return;
+  const label = name + '/update';
+  const step = (s, ok, info = '') => { results.push({ label, s, ok, info }); console.log((ok ? 'ok  ' : 'FAIL') + ' ' + label + ' · ' + s + (info ? ' · ' + info : '')); };
+  const { build } = JSON.parse(await readFile(new URL('../dist/build.json', import.meta.url), 'utf8'));
+  let next = build;
+  // The same files under another build id.
+  const site = createServer(async (req, res) => {
+    let path = new URL(req.url, 'http://x').pathname;
+    if (path === '/') path = '/index.html';
+    try {
+      let body = await readFile(new URL('../dist' + path, import.meta.url));
+      if (path === '/sw.js' || path === '/build.json') body = body.toString().replaceAll(build, next);
+      res.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream', 'cache-control': 'no-cache' }).end(body);
+    } catch { res.writeHead(404).end(); }
+  });
+  await new Promise(r => site.listen(0, '127.0.0.1', r));
+  const browser = await engines[name].launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+  try {
+    const page = await (await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 879 } })).newPage();
+    // The clock of the page is moved by hand: no real minute of waiting.
+    await page.addInitScript(() => { const now = Date.now.bind(Date); window.ahead = 0; Date.now = () => now() + window.ahead;
+      // Counted here: the browser also asks for sw.js by itself after a navigation.
+      const { update } = ServiceWorkerRegistration.prototype; window.asked = 0;
+      ServiceWorkerRegistration.prototype.update = function () { window.asked++; return update.call(this); }; });
+    const back = later => page.evaluate(ms => { window.ahead += ms; document.dispatchEvent(new Event('visibilitychange')); }, later);
+    const offered = () => page.$$eval('#toasts .toast', n => n.filter(x => x.textContent.includes('новая сборка')).length);
+    await page.goto(`http://127.0.0.1:${site.address().port}/`);
+    await page.click('[data-act="open"]');
+    await page.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 30000 });
+    // The first visit has no worker yet; from the second on it is as on the phone.
+    await page.reload();
+    await page.waitForSelector('.view[data-screen="player"]');
+    await waitFor(page, 'offline-check');
+    await page.waitForTimeout(500);
+    const asked = () => page.evaluate(() => window.asked);
+    await back(1000);
+    await page.waitForTimeout(400);
+    step('back after a second: nothing is asked', (await asked()) === 0);
+    await page.click('#play');
+    await page.waitForFunction(() => document.querySelector('#state')?.textContent.startsWith('Сейчас играет'), null, { timeout: 20000 });
+    await back(120_000);
+    await page.waitForTimeout(400);
+    step('back while it plays: nothing is asked', (await asked()) === 0);
+    await page.click('[data-act="stop"]');
+    // Only now: the browser's own late check must not find it first.
+    next = build + '-next';
+    await back(120_000);
+    await page.waitForFunction(() => document.querySelector('#toasts')?.textContent.includes('новая сборка'), null, { timeout: 30000 });
+    step('back later: the new build is found without a restart', (await asked()) === 1 && (await offered()) === 1, (await asked()) + ' asked');
+    await page.click('#toasts .toast:has-text("новая сборка") button:last-child');
+    const hidden = await offered();
+    await back(1000);
+    step('put aside, it is offered again on the next return', hidden === 0 && (await offered()) === 1);
+    await Promise.all([page.waitForNavigation({ timeout: 20000 }), page.click('#toasts .toast:has-text("новая сборка") button:first-child')]);
+    await page.waitForSelector('.view[data-screen="player"]');
+    const caches = await page.evaluate(() => window.caches.keys());
+    step('«Обновить»: the app restarts on the new build', caches.length === 1 && caches[0].endsWith('-next'), caches.join());
+  } catch (e) {
+    step('exception', false, String(e).slice(0, 400));
+  }
+  await browser.close();
+  site.close();
+}
+
+const scenarios = { backup: backupSmoke, share: shareSmoke, own: ownSmoke, scene: sceneSmoke, map: mapSmoke, night: nightSmoke, atmosphere: atmosphereSmoke, catalog: catalogSmoke, update: updateSmoke };
 if (only && !scenarios[only]) throw new Error('No such scenario: ' + only);
 for (const name of wanted) {
   if (only) { await scenarios[only](name); continue; }
@@ -1127,7 +1193,7 @@ for (const name of wanted) {
     (async () => { await standalone(name); await mapSmoke(name); await atmosphereSmoke(name); await nightSmoke(name); })(),
     (async () => { await run(name, 'direct'); if (name === 'chromium') await run(name, 'stream'); await sceneSmoke(name); })(),
     (async () => { await backupSmoke(name); await shareSmoke(name); await ownSmoke(name); })(),
-    catalogSmoke(name),
+    (async () => { await catalogSmoke(name); await updateSmoke(name); })(),
   ]);
 }
 server.close();
