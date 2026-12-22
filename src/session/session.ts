@@ -115,8 +115,17 @@ export class Session {
     return this.state === 'playing' || this.state === 'paused' || this.state === 'interrupted' || this.state === 'preparing';
   }
 
+  /** Play would give only silence: no sound in the mix, or all off or at zero. */
+  get nothingToPlay(): boolean {
+    return this.state !== 'playing' && this.state !== 'preparing' && !audibleMix(this.input().mix);
+  }
+
   /** Play button. Must be called directly from the user's tap. */
   async toggle(): Promise<void> {
+    if (this.nothingToPlay) {
+      this.journal.add('start-refused', { reason: 'silent-mix', state: this.state });
+      return;
+    }
     if (this.state === 'playing') return this.pause('user');
     if (this.state === 'paused' || this.state === 'interrupted') return this.resume();
     if (this.state === 'preparing') return;

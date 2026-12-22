@@ -216,6 +216,24 @@ async function run(name, mode) {
     await pull(160);
     step('pull down closes the panel, a short pull does not', stays && !(await page.$('.panel.open')) && !(await page.isVisible('.panel')));
     step('player lists it', (await text('.layers')).includes('Розовый шум'), await text('.layers'));
+    // Nothing to play: the button says so instead of playing silence.
+    await go('library');
+    await page.click('[data-act="cat"][data-cat="all"]');
+    for (const src of await page.$$eval('.soundtile.chosen', n => n.map(x => x.dataset.src))) await page.click(`.soundtile[data-src="${src}"]`);
+    await go('player');
+    await page.waitForTimeout(450);
+    const starts = (await journal(page)).filter(e => e.ev === 'start').length;
+    await page.click('#play');
+    const said = await page.textContent('#toasts');
+    await page.click('#toasts button:has-text("Звуки")');
+    await page.waitForSelector('.panel.open[data-screen="library"]');
+    step('Play without sounds: a message with the way to the library, no session', said.includes('добавь хотя бы один звук') && (await journal(page)).filter(e => e.ev === 'start').length === starts);
+    await page.click('#npPlay');
+    const again = await page.$$eval('#toasts [data-key="silent"]', n => n.length);
+    await page.click('.soundtile[data-src="rain"]');
+    step('the message leaves once a sound is added', again === 1 && (await page.$$('#toasts [data-key="silent"]')).length === 0);
+    await go('player');
+    await page.waitForTimeout(450);
     await go('settings');
     step('set size in megabytes of the language', (await page.textContent('.view')).includes('МБ'));
     await page.click('[data-act="balance"]');

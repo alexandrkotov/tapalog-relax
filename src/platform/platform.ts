@@ -72,7 +72,7 @@ export function watchPlatform(journal: Journal, session: Session): void {
   const ms = navigator.mediaSession;
   if (ms) {
     const handlers: [MediaSessionAction, () => void][] = [
-      ['play', () => { log('remote-play'); if (session.state === 'paused' || session.state === 'interrupted') session.resume(); }],
+      ['play', () => { log('remote-play'); if ((session.state === 'paused' || session.state === 'interrupted') && !session.nothingToPlay) session.resume(); }],
       ['pause', () => { log('remote-pause'); session.pause('remote'); }],
       ['stop', () => { log('remote-stop'); session.stop(); }],
     ];

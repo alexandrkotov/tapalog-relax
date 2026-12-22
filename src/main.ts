@@ -240,7 +240,10 @@ function switchTo(id: string, play = false): void {
     if (session.active) apply(true);
   }
   // Must stay synchronous inside the tap: Play unlocks audio on iOS.
-  if (play && !session.active && audible(current())) void session.toggle();
+  if (play && !session.active) {
+    if (session.nothingToPlay) nothingToPlay();
+    void session.toggle();
+  }
   render();
 }
 
@@ -316,6 +319,7 @@ function render(): void {
   renderPanel();
   if (screen === 'settings') paintPreview();
   live();
+  if (audible(recipe)) document.querySelector('#toasts [data-key="silent"]')?.remove();
   setNowPlaying(nameOf(currentId), layersText(recipe) || 'Tapalog Relax');
 }
 
@@ -692,13 +696,16 @@ function live(): void {
     const label = st === 'playing' ? t('player.pause') : st === 'paused' || st === 'interrupted' ? t('player.resume') : t('player.play');
     play.innerHTML = icon(st === 'playing' ? 'pause' : 'play', st !== 'playing') + `<span class="sr">${label}</span>`;
     play.setAttribute('aria-label', label);
-    play.disabled = st === 'preparing' || (!session.active && !audible(current()));
+    play.disabled = st === 'preparing';
+    // Dimmed but alive: a tap says what is missing.
+    play.classList.toggle('idle', session.nothingToPlay);
   }
   const np = root.querySelector<HTMLButtonElement>('.panel.open #npPlay');
   if (np && play) {
     np.innerHTML = play.innerHTML;
     np.setAttribute('aria-label', play.getAttribute('aria-label')!);
     np.disabled = play.disabled;
+    np.classList.toggle('idle', session.nothingToPlay);
     const [what, left] = root.querySelector('#npInfo')!.children;
     what.textContent = st === 'ready' || st === 'playing' ? layersText(current()) || t('player.silent') : t(('state.' + st) as MessageKey);
     left.textContent = time?.textContent ?? '';
@@ -770,6 +777,16 @@ function notice(text: string, kind: '' | 'warn' = '', action?: [string, () => vo
   if (!action && !stay) setTimeout(() => n.remove(), kind ? 12000 : 5000);
 }
 
+/** Play with nothing to play: say so and lead to the sounds. */
+function nothingToPlay(): void {
+  const off = current().layers.length > 0;
+  // The way out may be on the screen already.
+  const to: Screen = off ? 'mixer' : 'library';
+  const there = screen === to;
+  notice(t(off ? 'notice.allOff' : 'notice.noSounds'), 'warn', there ? undefined : [t(off ? 'dock.mixer' : 'dock.sounds'), () => go(to)]);
+  document.querySelector('#toasts')!.lastElementChild!.setAttribute('data-key', 'silent');
+}
+
 // ---------- sheets ----------
 function sheet(title: string, body: string, bind: (s: HTMLElement) => void): void {
   closeSheet();
@@ -830,7 +847,11 @@ root.addEventListener('click', e => {
       switchTo(c.id); screen = 'player'; render(); break;
     }
     case 'favplay': if (settings.favourite) { screen = 'player'; switchTo(settings.favourite, true); } break;
-    case 'play': buzz(); void session.toggle(); break;
+    case 'play':
+      buzz();
+      if (session.nothingToPlay) nothingToPlay();
+      void session.toggle();
+      break;
     case 'stop': buzz(); session.stop(); break;
     case 'extend': session.extend(); break;
     case 'prev': switchTo(neighbour(-1)); break;

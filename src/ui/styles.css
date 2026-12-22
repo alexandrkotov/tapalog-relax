@@ -70,6 +70,7 @@ h3{margin:8px 2px 0;font-size:13px;letter-spacing:.12em;text-transform:uppercase
 .transport .icon{width:52px;height:52px}
 .play{width:84px;height:84px;border-radius:50%;padding:0;display:grid;place-items:center;background:#f3faf7;color:#0d2a30;border:0;box-shadow:0 6px 30px #0007}
 .play .ic{width:34px;height:34px}
+.play.idle,.np .pp.idle{opacity:.45}
 .session-row{display:flex;gap:10px;justify-content:center}
 .session-row button{min-width:120px;background:#0a1a2599}
 .dock{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:6px;border-radius:24px}

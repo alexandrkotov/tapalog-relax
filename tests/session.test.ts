@@ -90,6 +90,21 @@ describe('Session transport', () => {
     expect(s.state).toBe('ready');
     expect(engine.started).toHaveLength(0);
   });
+  test('a session on pause does not go on into silence when every sound was taken out', async () => {
+    const s = make();
+    await s.toggle();
+    expect(s.nothingToPlay).toBe(false);
+    settings.mix = silentMix();
+    expect(s.nothingToPlay).toBe(false); // while playing the button still means «pause»
+    await s.toggle();
+    expect(s.state).toBe('paused');
+    expect(s.nothingToPlay).toBe(true);
+    await s.toggle();
+    expect(s.state).toBe('paused');
+    settings.mix = { ...silentMix(), rain: 0.5 };
+    await s.toggle();
+    expect(s.state).toBe('playing');
+  });
   test('late load answer cannot start sound after Stop', async () => {
     engine.hold();
     const s = make();
