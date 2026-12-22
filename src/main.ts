@@ -23,6 +23,7 @@ import { ScreenKeeper } from './platform/wakelock.ts';
 import { SoundMap } from './ui/map.ts';
 import { Atmosphere, tasteMark } from './ui/atmosphere.ts';
 import { Catalog, itemName } from './ui/catalog.ts';
+import { aboutHtml, ServiceDoor } from './ui/about.ts';
 import { addFrom, madeFrom } from './model/catalog.ts';
 import { tasteOf, type Taste } from './model/composer.ts';
 import { cleanPlace, defaultPlace } from './audio/space.ts';
@@ -41,7 +42,7 @@ export const BUILD = __BUILD__;
 const PANELS = ['mixer', 'library', 'timer', 'scene', 'own'] as const;
 type PanelScreen = (typeof PANELS)[number];
 const isPanel = (s: Screen): s is PanelScreen => (PANELS as readonly string[]).includes(s);
-type Screen = 'gallery' | 'player' | 'mixer' | 'library' | 'timer' | 'scene' | 'own' | 'collection' | 'settings' | 'atmosphere' | 'taste';
+type Screen = 'gallery' | 'player' | 'mixer' | 'library' | 'timer' | 'scene' | 'own' | 'collection' | 'settings' | 'atmosphere' | 'taste' | 'about';
 /** Meta record with the last made-up mixes (R40). */
 const MADE_META = 'atmosphere';
 /** When the last backup was saved (R16). */
@@ -49,6 +50,7 @@ const BACKUP_META = 'backup';
 
 const store = localStorage;
 const journal = new Journal(store);
+const service = new ServiceDoor(store);
 const params = new URLSearchParams(location.search);
 const speed = Math.max(1, Math.min(240, Number(params.get('speed')) || 1));
 const engine = new AudioEngine('direct');
@@ -215,7 +217,7 @@ async function boot(): Promise<void> {
       if (m) manifest = m;
       if (state === 'incomplete') notice(t('offline.needed', { files: offlineDetail }), 'warn', [t('offline.restore'), () => void offlineControl?.restore()]);
       renderBadge();
-      if (screen === 'settings') render();
+      if (screen === 'about') render();
     },
     onUpdateReady(fn) {
       applyUpdate = fn;
@@ -543,7 +545,7 @@ function render(): void {
   const recipe = current();
   paintScene();
   const base = isPanel(screen) ? 'player' : screen;
-  const view = { gallery: galleryHtml, player: playerHtml, collection: collectionHtml, settings: settingsHtml, atmosphere: atmosphereHtml, taste: tasteHtml }[base]();
+  const view = { gallery: galleryHtml, player: playerHtml, collection: collectionHtml, settings: settingsHtml, atmosphere: atmosphereHtml, taste: tasteHtml, about: aboutScreen }[base]();
   const old = root.querySelector('.view');
   const keep = old && old.getAttribute('data-screen') === base ? old.scrollTop : 0;
   const v = root.querySelector<HTMLElement>('.view') ?? root.appendChild(h('div', { class: 'view' }));
@@ -916,13 +918,6 @@ function collectionHtml(): string {
 }
 
 function settingsHtml(): string {
-  const facts: [string, string][] = [
-    [t('settings.offline'), offlineText()],
-    [t('settings.packs'), t('settings.basePack', { size: manifest?.bytes ? mb(manifest.bytes) : '—' })],
-    [t('settings.storage'), t(col.storage === 'indexeddb' ? 'settings.storage.indexeddb' : 'settings.storage.memory')],
-  ];
-  const i = engine.info();
-  const entries = journal.all().slice(-60).reverse();
   const tog = (act: string, on: boolean, label: string, extra = '') =>
     `<div class="line">${label}<button class="tog ${on ? 'on' : ''}" data-act="${act}" ${extra} role="switch" aria-checked="${on}" aria-label="${escape(label)}"></button></div>`;
   return head(t('settings.title')) +
@@ -939,10 +934,14 @@ function settingsHtml(): string {
     <div class="glass"><p class="mini">${t('settings.language')}</p><div class="langs">${(['auto', ...LANGS] as const).map(l =>
       `<button data-act="lang" data-lang="${l}" aria-pressed="${settings.language === l}">${l === 'auto' ? t('lang.auto') : DICTS[l].langName}</button>`).join('')}</div></div>
     ${'vibrate' in navigator ? `<div class="glass">${tog('haptics', settings.haptics, t('settings.haptics'))}<p class="mini">${t('settings.hapticsHint')}</p></div>` : ''}
-    <div class="glass"><dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${escape(v)}</dd>`).join('')}</dl>
-     ${standalone() ? '' : `<p class="mini">${t('settings.install')}</p>`}<p class="mini">${t('settings.privacy')}</p></div>
-    <details class="glass"><summary>${t('settings.beta')}</summary><ul class="mini beta">${(['beta.1', 'beta.2', 'beta.3', 'beta.4', 'beta.5'] as const).map(k => `<li>${t(k)}</li>`).join('')}</ul></details>
-    <details class="glass" id="check"><summary>${t('settings.check')}</summary>
+    <button class="entry plain" data-act="go" data-to="about">${icon('info')}<span><b>${t('about.title')}</b><span class="mini">${t('about.sub')}</span></span>${icon('next')}</button>
+    ${standalone() ? '' : `<p class="mini center">${t('settings.install')}</p>`}`;
+}
+
+/** The journal, the way to the PC and the sound output: for checks, behind five taps on the build. */
+function serviceHtml(): string {
+  const i = engine.info(), entries = journal.all().slice(-60).reverse();
+  return `<details class="glass" id="check" open><summary>${t('settings.check')}</summary>
      <dl class="facts"><dt>${t('settings.output')}</dt><dd>${i.outputMode === 'direct' ? t('settings.outputA') : t('settings.outputB')}</dd>
       <dt>AudioContext</dt><dd>${escape(i.contextState)}${i.sampleRate ? ' · ' + i.sampleRate + ' Hz' : ''}</dd><dt>iOS audioSession</dt><dd>${escape(i.audioSession)}</dd></dl>
      <div class="seg">${(['direct', 'stream'] as OutputMode[]).map(m =>
@@ -952,11 +951,18 @@ function settingsHtml(): string {
      <div class="buttons">
       <button data-act="share">${t('settings.share')}</button><button data-act="download">${t('settings.download')}</button>
       <button data-act="send" ${pcAvailable ? '' : 'hidden'}>${t('settings.send')}</button><button data-act="copy">${t('settings.copy')}</button>
-      <button data-act="clear">${t('settings.clear')}</button>
+      <button data-act="clear">${t('settings.clear')}</button><button data-act="serviceHide">${t('about.serviceHide')}</button>
      </div>
      <pre class="log">${escape(entries.map(e => line(e.ts, e.ev, e.data)).join('\n'))}</pre>
-    </details>
-    <p class="mini center">${t('settings.build', { b: BUILD })}</p>`;
+    </details>`;
+}
+
+function aboutScreen(): string {
+  const size = offline === 'ready' && manifest?.bytes ? ' · ' + mb(manifest.bytes) : '';
+  return head(t('about.title'), 'settings') + aboutHtml({
+    rows: [[t('settings.offline'), offlineText() + size], [t('settings.storage'), t(col.storage === 'indexeddb' ? 'settings.storage.indexeddb' : 'settings.storage.memory')]],
+    build: BUILD, service: service.open ? serviceHtml() : '',
+  });
 }
 
 // R29–R31, R50: three cards with previews; the clock settings only when a clock is chosen.
@@ -1023,7 +1029,7 @@ function line(ts: number, ev: string, data?: Record<string, unknown>): string {
 
 function offlineText(): string {
   return ({ unsupported: t('offline.unsupported'), dev: t('offline.dev'), checking: t('offline.checking'), ready: t('offline.ready'),
-    incomplete: t('offline.incomplete', { files: offlineDetail }), error: t('offline.none') + ': ' + offlineDetail } as Record<OfflineState, string>)[offline];
+    incomplete: t('offline.incomplete', { files: offlineDetail }), error: t('offline.none') } as Record<OfflineState, string>)[offline];
 }
 
 function renderBadge(): void {
@@ -1278,6 +1284,13 @@ root.addEventListener('click', e => {
       journal.add('resume-after-call', { on: settings.resumeAfterCall }); render(); break;
     case 'haptics': settings.haptics = !settings.haptics; saveSettings(); render(); break;
     case 'balance': settings.balance = !settings.balance; saveSettings(); apply(); journal.add('balance', { on: settings.balance, session: session.state }); render(); break;
+    case 'build':
+      if (!service.tap()) break;
+      render();
+      root.querySelector('#check')?.scrollIntoView({ block: 'start' });
+      notice(t('about.serviceShown'));
+      break;
+    case 'serviceHide': service.close(); render(); break;
     case 'mode':
       if (session.active || settings.outputMode === d.mode) break;
       settings.outputMode = d.mode as OutputMode;
@@ -1699,10 +1712,10 @@ async function sendJournal(): Promise<void> {
 // The local test server (scripts/serve-iphone.mjs) accepts journal uploads.
 // Checked at start, when the network returns and when the app is shown again.
 function checkPc(): void {
-  if (!navigator.onLine) { if (pcAvailable) { pcAvailable = false; if (screen === 'settings') render(); } return; }
+  if (!navigator.onLine) { if (pcAvailable) { pcAvailable = false; if (screen === 'about') render(); } return; }
   fetch('./api/ping', { cache: 'no-store' }).then(r => r.ok && r.headers.get('x-tapalog') === 'p1').then(ok => {
-    if (pcAvailable !== !!ok) { pcAvailable = !!ok; if (screen === 'settings') render(); }
-  }).catch(() => { if (pcAvailable) { pcAvailable = false; if (screen === 'settings') render(); } });
+    if (pcAvailable !== !!ok) { pcAvailable = !!ok; if (screen === 'about') render(); }
+  }).catch(() => { if (pcAvailable) { pcAvailable = false; if (screen === 'about') render(); } });
 }
 
 void boot().then(() => col.onChange(() => { if (!dragging) render(); })).catch(error => {

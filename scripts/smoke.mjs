@@ -70,7 +70,8 @@ async function run(name, mode) {
     if (mode === 'stream') {
       await page.click('[data-act="open"]');
       await go('settings');
-      await page.click('details#check summary');
+      await go('about');
+      for (let i = 0; i < 5; i++) await page.click('[data-act="build"]');
       await page.click('[data-act="mode"][data-mode="stream"]');
       await page.waitForLoadState('load');
       await page.waitForSelector('.view[data-screen="player"]');
@@ -280,7 +281,9 @@ async function run(name, mode) {
     await go('player');
     await page.waitForTimeout(450);
     await go('settings');
-    step('set size in megabytes of the language', (await page.textContent('.view')).includes('МБ'));
+    await go('about');
+    step('set size in megabytes of the language', (await page.textContent('.facts')).includes('МБ'));
+    await go('settings');
     await page.click('[data-act="balance"]');
     const bal = await waitFor(page, 'balance');
     await page.click('[data-act="balance"]');
@@ -288,7 +291,7 @@ async function run(name, mode) {
     await page.click('[data-act="lang"][data-lang="uk"]');
     const uk = await text('.bar h2');
     await page.click('[data-act="lang"][data-lang="en"]');
-    step('language switch uk / en', uk === 'Налаштування' && (await text('.bar h2')) === 'Settings' && (await page.textContent('.view')).includes('P5-'));
+    step('language switch uk / en', uk === 'Налаштування' && (await text('.bar h2')) === 'Settings');
     step('no page errors', errors.length === 0, errors.join(' | '));
   } catch (error) {
     step('exception', false, String(error).split('\n').slice(0, 6).join(' / '));
@@ -1184,7 +1187,59 @@ async function updateSmoke(name) {
   site.close();
 }
 
-const scenarios = { backup: backupSmoke, share: shareSmoke, own: ownSmoke, scene: sceneSmoke, map: mapSmoke, night: nightSmoke, atmosphere: atmosphereSmoke, catalog: catalogSmoke, update: updateSmoke };
+/** «About»: links, sources, and the tools for checks out of sight. */
+async function aboutSmoke(name) {
+  const browser = await engines[name].launch();
+  const context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 879 } });
+  const label = name + '/about', errors = [], outside = [];
+  const step = (s, ok, info = '') => { results.push({ label, s, ok, info }); console.log((ok ? 'ok  ' : 'FAIL') + ' ' + label + ' · ' + s + (info ? ' · ' + info : '')); };
+  // Other sites are answered here: the test itself does not go out.
+  await context.route(u => !u.href.startsWith(base) && /^https?:$/.test(u.protocol), r => { outside.push(r.request()); return r.fulfill({ contentType: 'text/html', body: 'ok' }); });
+  const page = await context.newPage();
+  page.on('pageerror', e => errors.push(String(e)));
+  const open = async () => {
+    await page.click('.top [data-to="settings"]');
+    const hidden = !(await page.$('#check'));
+    await page.click('.view [data-to="about"]');
+    return hidden && !(await page.$('#check'));
+  };
+  try {
+    await page.goto(base);
+    await page.click('[data-act="open"]');
+    const hidden = await open();
+    const text = await page.textContent('.view');
+    step('from the settings; the tools for checks are not seen', hidden && (await page.textContent('.bar h2')) === 'О программе' && text.includes('Сборка P5-') && !text.includes('AudioContext'));
+    step('sources of the sounds and the pictures', ['Pjkasinski3', 'billox30', 'Elanor1995', 'FansAreCoolAndRelaxing16', 'CC0', 'Фоны созданы с помощью ИИ в ChatGPT'].every(x => text.includes(x)));
+    const calm = outside.length === 0, urls = [];
+    for (let i = 0; i < await page.locator('.about-link').count(); i++) {
+      const [popup] = await Promise.all([context.waitForEvent('page'), page.locator('.about-link').nth(i).click()]);
+      await popup.waitForLoadState();
+      urls.push(popup.url());
+      await popup.close();
+    }
+    step('three programs in Russian; nothing is asked before the tap, no referrer after it', calm && urls.length === 3 && urls[0].endsWith('/ru/') && urls[1].endsWith('lang=ru') && urls[2].endsWith('/garage/ru/')
+      && outside.every(q => !q.headers().referer), urls.join(' '));
+    for (let i = 0; i < 4; i++) await page.click('[data-act="build"]');
+    const four = !!(await page.$('#check'));
+    await page.click('[data-act="build"]');
+    step('five taps on the build open the tools', !four && await page.isVisible('#check [data-act="download"]') && await page.isVisible('#check .log'));
+    await page.reload();
+    await open();
+    const kept = !!(await page.$('#check'));
+    await page.click('[data-act="serviceHide"]');
+    const gone = !(await page.$('#check'));
+    await page.reload();
+    step('they stay until hidden', kept && gone && await open());
+    await page.click('.bar [data-to="settings"]');
+    step('back leads to the settings', await page.isVisible('.view[data-screen="settings"]'));
+    step('no page errors', errors.length === 0, errors.join(' | '));
+  } catch (e) {
+    step('exception', false, String(e).slice(0, 400));
+  }
+  await browser.close();
+}
+
+const scenarios = { backup: backupSmoke, share: shareSmoke, own: ownSmoke, scene: sceneSmoke, map: mapSmoke, night: nightSmoke, atmosphere: atmosphereSmoke, catalog: catalogSmoke, update: updateSmoke, about: aboutSmoke };
 if (only && !scenarios[only]) throw new Error('No such scenario: ' + only);
 for (const name of wanted) {
   if (only) { await scenarios[only](name); continue; }
@@ -1193,7 +1248,7 @@ for (const name of wanted) {
     (async () => { await standalone(name); await mapSmoke(name); await atmosphereSmoke(name); await nightSmoke(name); })(),
     (async () => { await run(name, 'direct'); if (name === 'chromium') await run(name, 'stream'); await sceneSmoke(name); })(),
     (async () => { await backupSmoke(name); await shareSmoke(name); await ownSmoke(name); })(),
-    (async () => { await catalogSmoke(name); await updateSmoke(name); })(),
+    (async () => { await catalogSmoke(name); await updateSmoke(name); await aboutSmoke(name); })(),
   ]);
 }
 server.close();

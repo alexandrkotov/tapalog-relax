@@ -12,6 +12,8 @@ Catalog: 18 ready-made compositions of the built-in sounds on three shelves, for
 
 Sharing: a link, a QR code or a file with one composition (`src/model/share.ts`). The whole recipe is after `#` in the link, which browsers do not send to a server. The receiver sees what is inside first; nothing plays by itself. The QR encoder is the `qrcode` package (MIT), loaded only when the code is shown.
 
+About: the author's other programs, where the sounds and pictures come from, what iPhone does not let the app do, and licences (`src/ui/about.ts`). The tools for checks (journal, sound output) are hidden: five quick taps on the build line show them.
+
 ## P4 living scenes
 
 The app is an installable web app (TypeScript + Vite). Sound is rendered live in an AudioWorklet. P1 proved it plays on a locked iPhone. P2 added six scenes, seven sound sources, a mixer with drafts, compare and undo, a library, a collection, the sleep timer, four interface languages and an offline set that can restore missing files.
