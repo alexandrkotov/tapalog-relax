@@ -6,7 +6,7 @@ import { SOURCE_IDS, type SourceId } from '../audio/sources.ts';
 import { compose, KINDS, MadeHistory, setTaste, tasteOf, usedBy, type Kind, type Preferences, type Taste } from '../model/composer.ts';
 import type { Recipe, TimerConfig } from '../model/recipe.ts';
 import type { SessionState } from '../session/session.ts';
-import { icon, sceneArt, sourceIcon, sourceTint } from './art.ts';
+import { icon, sourceIcon, sourceTint } from './art.ts';
 import { escape } from './dom.ts';
 import { lang, sourceName, sourceNote, t, type MessageKey } from './i18n.ts';
 
@@ -33,6 +33,8 @@ export interface AtmosphereHost {
   open(id: string): void;
   journal(event: string, data: Record<string, unknown>): void;
   render(): void;
+  /** A still picture of a scene. */
+  picture(scene: Recipe['scene']): string;
   /** The sheet with a sound's preferences. */
   sound(id: SourceId): void;
 }
@@ -61,7 +63,8 @@ export class Atmosphere {
 
   /** What plays instead of the open composition. */
   get playing(): Recipe | null { return this.trial?.recipe ?? null; }
-  get scene(): Recipe['scene'] | undefined { return this.empty ? undefined : this.history.now?.recipe.scene; }
+  /** The mix on the screen, heard or not. */
+  get shown(): Recipe | undefined { return this.empty ? undefined : this.history.now?.recipe; }
 
   private get active(): boolean { return ACTIVE.includes(this.host.state()); }
 
@@ -175,7 +178,7 @@ export class Atmosphere {
     }
     const on = !!this.trial && (state === 'playing' || state === 'preparing');
     const kept = !!m.saved && this.host.has(m.saved);
-    return `${start}<section class="made"><div class="pic">${sceneArt(m.recipe.scene)}</div>
+    return `${start}<section class="made"><div class="pic">${this.host.picture(m.recipe.scene)}</div>
       <div class="made-top"><h3 id="madeName" aria-live="polite">${escape(mixName(m.recipe))}</h3><button class="play" data-atm="play" aria-label="${t(on ? 'player.pause' : 'player.play')}" ${state === 'preparing' ? 'disabled' : ''}>${icon(on ? 'pause' : 'play', !on)}</button></div>
       <div class="parts">${m.recipe.layers.map(l => { const taste = tasteOf(p, l.source); return `<button data-atm="sound" data-value="${l.source}" style="--c:${sourceTint(l.source)};--v:${l.level}%" aria-label="${sourceName(l.source)}, ${l.level}%">${sourceIcon(l.source)}<span>${sourceName(l.source)}</span><i></i><span class="badge">${taste ? icon(taste === 'excluded' ? 'ban' : 'star', taste === 'favourite') : ''}</span></button>`; }).join('')}</div>
       <div class="two"><button data-atm="save" ${kept ? 'disabled' : ''}>${t(kept ? 'atm.saved' : 'save.ok')}</button><button data-atm="open">${t('atm.edit')}</button></div></section>

@@ -6,7 +6,7 @@ An iPhone-first, offline nature sound mixer for falling asleep. Choose a scene, 
 
 The app is an installable web app (TypeScript + Vite). Sound is rendered live in an AudioWorklet. P1 proved it plays on a locked iPhone. P2 added six scenes, seven sound sources, a mixer with drafts, compare and undo, a library, a collection, the sleep timer, four interface languages and an offline set that can restore missing files.
 
-P4 has begun with new sounds: white, pink, brown and green noise, synthesised on the device with no files and no loop, and a room fan (a CC0 recording). Birds and an owl (CC0 recordings) and far thunder (synthesised) come and go with pauses of a changing length, set per sound in the mixer; the same call never sounds twice in a row. Over a session nature falls asleep: birds sing less, then the wind, the single voices and the crickets fade, and only the steady background is left; it can be turned off in the timer. The mixer has three kinds of dynamics: static, natural and dynamic. Its second tab is a map: each sound can be put to a side, nearer or farther, or sent along a route, chosen or drawn by hand. The library shows its fifteen sounds three in a row. “Create an atmosphere” in the collection makes up a calm mix of one of four kinds, remembers the last twenty and offers favourite sounds more often. The mixer, the library and the timer slide up over the player, with a slider on every sound and a strip that shows and controls what plays. The timer has an “All night” choice: eight hours with a quiet fade over the last 30 minutes.
+P4 has begun with new sounds: white, pink, brown and green noise, synthesised on the device with no files and no loop, and a room fan (a CC0 recording). Birds and an owl (CC0 recordings) and far thunder (synthesised) come and go with pauses of a changing length, set per sound in the mixer; the same call never sounds twice in a row. Over a session nature falls asleep: birds sing less, then the wind, the single voices and the crickets fade, and only the steady background is left; it can be turned off in the timer. The mixer has three kinds of dynamics: static, natural and dynamic. Its second tab is a map: each sound can be put to a side, nearer or farther, or sent along a route, chosen or drawn by hand. The library shows its fifteen sounds three in a row. “Create an atmosphere” in the collection makes up a calm mix of one of four kinds, remembers the last twenty and offers favourite sounds more often. The scene has its surroundings: time of day and season by the clock and calendar or by hand, weather that follows the sounds (rain brings drops, wind brings clouds and leaves) or is chosen, and three modes of movement; none of it needs the network or the location. The mixer, the library, the timer and the scene slide up over the player, with a slider on every sound and a strip that shows and controls what plays. The timer has an “All night” choice: eight hours with a quiet fade over the last 30 minutes.
 
 P3 was the closed-beta build for the night:
 
@@ -28,8 +28,8 @@ The clock lives in the app while the screen is on: iOS does not show it over the
 | `src/model/` | Recipes, scenes, collection with drafts and undo, IndexedDB storage, app settings |
 | `src/platform/` | Journal, offline/service worker, page and device events |
 | `src/ui/`, `src/main.ts` | Interface, texts in four languages, scene art |
-| `tests/` | Vitest suites (P0 parity, sources, noise, collection, night, T03, T06–T09, T12, T13, T17, T20) |
-| `scripts/` | iPhone HTTPS server and certificates, browser smoke test, icon generator |
+| `tests/` | Vitest suites (P0 parity, sources, noise, collection, night, T02, T03, T06–T09, T12, T13, T17, T20) |
+| `scripts/` | iPhone HTTPS server and certificates, browser smoke test |
 | `p0/` | Original P0 prototype, kept unchanged as the sound reference |
 
 ## Commands

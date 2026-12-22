@@ -137,7 +137,7 @@ function stage(state: SessionState) {
     pause: () => { log.push('pause'); set('paused'); }, stop: () => { log.push('stop'); set('ended'); },
     apply: () => { log.push(a.playing ? 'mix' : 'own'); }, has: id => saved.has(id),
     save: (name, r) => { const id = 'n' + (saved.size + 1); saved.set(id, r); log.push('save ' + name); return id; },
-    open: id => { log.push('open ' + id); a.forget(); }, journal: () => {}, render: () => {}, sound: () => {},
+    open: id => { log.push('open ' + id); a.forget(); }, journal: () => {}, render: () => {}, picture: () => '', sound: () => {},
   }, seeded(3));
   const press = (atm: string, value = '') => a.click({ closest: () => ({ dataset: { atm, value }, disabled: false }) } as unknown as Element);
   a.enter();
@@ -193,8 +193,8 @@ describe('R39 · listening to a mix', () => {
   test('nothing to choose from: the sound stops, bringing the sounds back makes a mix', () => {
     const { s, a, press } = stage('ready');
     press('play'); s.setPrefs({ favourite: [], excluded: ['fire', 'rain'] }); press('kind', 'cozy');
-    expect([a.playing, a.scene, s.log.at(-1)]).toEqual([null, undefined, 'stop']);
+    expect([a.playing, a.shown, s.log.at(-1)]).toEqual([null, undefined, 'stop']);
     press('restore');
-    expect(a.scene).toBe('cabin');
+    expect(a.shown?.scene).toBe('cabin');
   });
 });

@@ -17,10 +17,58 @@ a{color:#8cdbd3}
 .ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle;flex:none}
 
 /* Scene background: full screen, cross-fades on a scene change. */
-.bg{position:absolute;inset:0;overflow:hidden}
-.bg-layer{position:absolute;inset:0;opacity:0;transition:opacity 1.4s ease}
+.bg{position:absolute;inset:0;overflow:hidden;transition:transform .45s cubic-bezier(.2,.8,.2,1)}
+.bg-layer{position:absolute;inset:0;opacity:0;transition:opacity 1.4s ease;container-type:size}
 .bg-layer.in{opacity:1}
-.bg svg.art{width:100%;height:100%;display:block}
+
+/* The scene (R06–R08): a stage of 390 × 844 that covers the window. Its layers
+   only move or fade. */
+.stage{position:absolute;left:50%;top:50%;height:max(100%,100vw*844/390);height:max(100cqh,100cqw*844/390);aspect-ratio:390/844;transform:translate(-50%,-50%);overflow:hidden;contain:strict}
+.stage>svg,.lay,.lay>svg,.flame,.flame>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.stage .clouds{inset:0 auto auto 0;width:200%;height:36%;animation:drift 160s linear infinite}
+.stage .clouds>svg{width:50%;overflow:visible}.stage .clouds>svg:nth-child(2){left:50%}.stage .clouds>svg:nth-child(3){left:-50%}
+.stage .clouds.fast{animation-duration:80s}
+.rain{inset:-260px 0 0 0!important;width:calc(100% + 40px)!important;height:auto!important;background-size:130px 260px;animation:rain 1.5s linear infinite;opacity:.75}
+.rain.far{background-size:97.5px 195px;animation:rainfar 2.1s linear infinite;opacity:.45}
+.snow{inset:-180px 0 0 0!important;height:auto!important;background-size:180px 180px;animation:snow 13s linear infinite;opacity:.9}
+.snow.far{background-size:120px 120px;animation:snowfar 15s linear infinite;opacity:.6}
+.fog{inset:38% -40% 8% -40%!important;width:auto!important;height:auto!important;background:radial-gradient(50% 42% at 30% 50%,var(--t),#0000),radial-gradient(48% 36% at 72% 40%,var(--t),#0000);opacity:.75;animation:fog 46s ease-in-out infinite alternate}
+.fog.two{inset:52% -40% -6% -40%!important;opacity:.6;animation-duration:61s;animation-direction:alternate-reverse}
+.flock{position:absolute;left:-24%;top:27%;width:90px;height:30px;animation:flock 52s linear infinite}
+.flock i{position:absolute;width:17px;height:7px}.flock svg{display:block;width:100%;animation:flap 1.1s ease-in-out infinite alternate}
+.flock i:nth-child(2) svg{animation-duration:1.3s}
+.fly{position:absolute;width:5px;height:5px;border-radius:50%;background:#e9f59a;box-shadow:0 0 9px 3px #dff07a77;animation:fly 7s ease-in-out infinite}
+.fly:nth-of-type(2n){animation-duration:9s}
+.leaf{position:absolute;top:-3%;width:9px;height:6px;border-radius:80% 10%;background:var(--c);animation:leaf 19s linear infinite}
+.leaf.spring{width:6px;height:5px}
+.smoke{position:absolute;left:66.4%;top:50%;width:18px;height:18px;border-radius:50%;background:radial-gradient(#d5dde3aa,#d5dde300 70%);animation:smoke 10s linear infinite}
+.glint{animation:glint 8s ease-in-out infinite alternate}
+.flame{transform-origin:50% 82%;animation:flame 2.6s ease-in-out infinite alternate}
+.m-lively .rain{animation-duration:.9s}.m-lively .rain.far{animation-duration:1.3s}
+.m-lively .snow{animation-duration:8s}.m-lively .snow.far{animation-duration:10s}
+.m-lively .clouds{animation-duration:80s}.m-lively .clouds.fast{animation-duration:45s}
+.m-lively .fog{animation-duration:24s}.m-lively .flock{animation-duration:30s}.m-lively .glint{animation-duration:3.5s}
+.m-lively .flame{animation-duration:1.1s}.m-lively .leaf{animation-duration:12s}
+.m-still *{animation:none!important}
+.m-still .flock{left:22%}.m-still .fly{opacity:.8}.m-still .leaf{display:none}.m-still .smoke{transform:translateY(-34px) scale(1.7);opacity:.5}
+@keyframes drift{to{transform:translateX(-50%)}}
+@keyframes rain{to{transform:translate(-32.5px,260px)}}
+@keyframes rainfar{to{transform:translate(-24.4px,195px)}}
+@keyframes snow{50%{transform:translate(12px,90px)}to{transform:translate(0,180px)}}
+@keyframes snowfar{50%{transform:translate(-9px,60px)}to{transform:translate(0,120px)}}
+@keyframes fog{to{transform:translateX(18%)}}
+@keyframes flock{to{transform:translate(620px,-46px)}}
+@keyframes flap{to{transform:scaleY(.35)}}
+@keyframes fly{0%,100%{opacity:0;transform:none}30%{opacity:1}55%{opacity:.2;transform:translate(16px,-20px)}75%{opacity:.9}}
+@keyframes leaf{to{transform:translate(-190px,940px) rotate(900deg)}}
+@keyframes smoke{from{opacity:0;transform:none}20%{opacity:.8}to{opacity:0;transform:translate(30px,-120px) scale(3.4)}}
+@keyframes glint{from{opacity:.55;transform:translateX(-7px)}to{opacity:1;transform:translateX(7px)}}
+@keyframes flame{from{transform:none;opacity:.9}to{transform:scale(1.03,1.07);opacity:1}}
+/* Nothing moves where the scene is hardly seen or not at all. */
+.bg:has(~.view.dim) .stage *,.night-on .stage *{animation-play-state:paused!important}
+/* No blur over a moving picture: it would be computed anew for every frame. */
+.view.clear .dock,.view.clear button.icon.round{backdrop-filter:none;-webkit-backdrop-filter:none}
+.view.clear .dock{background:#0e2230cc}.view.clear button.icon.round{background:#0a1a25a6}
 
 /* One scrolling view. The top padding clears the iOS 27 status-bar blur. */
 .view{position:absolute;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:12px;
@@ -74,7 +122,7 @@ h3{margin:8px 2px 0;font-size:13px;letter-spacing:.12em;text-transform:uppercase
 .play.idle,.np .pp.idle{opacity:.45}
 .session-row{display:flex;gap:10px;justify-content:center}
 .session-row button{min-width:120px;background:#0a1a2599}
-.dock{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:6px;border-radius:24px}
+.dock{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:6px;border-radius:24px}
 .dock button{background:none;border:0;display:grid;justify-items:center;gap:2px;font-size:12px;padding:6px 2px;color:#d7e6ee}
 
 /* Panel over the player: mixer, library, timer (R09, R51) */
@@ -100,6 +148,30 @@ h3{margin:8px 2px 0;font-size:13px;letter-spacing:.12em;text-transform:uppercase
 .np .mini time{flex:none;font-variant-numeric:tabular-nums}
 .np .mini time::before{content:'·';margin:0 .35em}
 .libhead{display:flex;align-items:center;justify-content:space-between;gap:10px}
+
+/* Panel «Scene»: the upper part of the picture stays open, the land rises into it. */
+.panel.scene{max-height:58%}
+.scrim.on:has(+.panel.scene){opacity:0}
+.view>*{transition:opacity .3s}
+main:has(>.panel.scene.open) .view :is(.hero,.center,.transport,.session-row,.dock){opacity:0}
+main:has(>.panel.scene.open) .bg:not([data-scene=fireplace]){transform:translateY(-29%)}
+.np .step{display:none}
+.panel.scene .np{grid-template-columns:44px minmax(0,1fr) 44px 44px;gap:4px}
+.panel.scene .np .step{display:grid}.panel.scene .np .pp{display:none}
+.panel.scene .np-text{text-align:center}.panel.scene .np .mini{justify-content:center}
+.lookrow{display:grid;gap:6px}
+.lookrow>.mini:first-child{display:flex;justify-content:space-between;gap:8px}
+.lookrow>.mini b{color:#dfeaf0;font-weight:600}
+.pick{display:grid;gap:5px}
+.pick.five{grid-template-columns:repeat(5,minmax(0,1fr))}
+.pick.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.pick button{min-width:0;padding:4px 2px;font-size:14px;border-radius:14px;background:#0a1a2599}
+.pick.tall button{min-height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:13px}
+.pick .ic{width:20px;height:20px}
+.pick button[aria-pressed=true]{background:#bcf4d6;color:#123c30;border-color:#bcf4d6;font-weight:600}
+/* Narrow phones: a word must fit its button. «Primavera» and «Temporizador» are the longest. */
+.pick.five button{font-size:min(14px,3.4vw)}.pick.tall button{font-size:min(13px,3.4vw)}
+:lang(es) .pick.five button{font-size:min(14px,3.1vw)}:lang(es) .dock button{font-size:min(12px,2.9vw)}
 
 /* Mixer */
 .master{display:grid;grid-template-columns:auto 1fr 48px;align-items:center;gap:10px}
@@ -276,7 +348,8 @@ pre.log{margin:0;max-height:38svh;overflow:auto;font:11px/1.45 ui-monospace,Menl
 .stack{display:grid;gap:6px;font-size:14px;color:#adc5d7}
 .stack input{background:#0a1a25;border:1px solid #ffffff2e;border-radius:12px;padding:10px 12px;font-size:17px;color:#eff7fa}
 
-@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* The scene has a choice of its own (R06): still by default here. */
+@media (prefers-reduced-motion:reduce){*{transition:none!important}:not(.stage *){animation:none!important}}
 
 /* Night clock (R29–R31): black, dim digits, nothing else lit. Portrait on a
    charger first; landscape uses the shorter side. */

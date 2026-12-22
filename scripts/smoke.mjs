@@ -55,7 +55,7 @@ async function run(name, mode) {
   const text = async sel => (await page.textContent(sel))?.trim() ?? '';
   // The accelerated-mode warning stays until hidden; hide it like a user would.
   const hideNotices = async () => { for (const b of await page.$$('#toasts .toast button:last-child')) await b.click(); };
-  const go = async to => { await hideNotices(); await page.click(to === 'player' && await page.$('.panel.open') ? '#npClose' : `.view [data-act="go"][data-to="${to}"]`); await page.waitForSelector(['mixer', 'library', 'timer'].includes(to) ? `.panel.open[data-screen="${to}"]` : `.view[data-screen="${to}"]`); };
+  const go = async to => { await hideNotices(); await page.click(to === 'player' && await page.$('.panel.open') ? '#npClose' : `.view [data-act="go"][data-to="${to}"]`); await page.waitForSelector(['mixer', 'library', 'timer', 'scene'].includes(to) ? `.panel.open[data-screen="${to}"]` : `.view[data-screen="${to}"]`); };
   const stateIs = prefix => page.waitForFunction(p => document.querySelector('#state')?.textContent.startsWith(p), prefix, { timeout: 30000 });
   try {
     await page.goto(base + '?speed=120');
@@ -111,13 +111,14 @@ async function run(name, mode) {
     const ends = (await page.textContent('#fadeAt')) + ' ' + (await page.textContent('#endAt'));
     step('«Всю ночь»: 8 hours, fade from 7:30, battery note', ends === '7:30:00 8:00:00' && nightText.includes('30 мин') && nightText.includes('батарея')
       && (await page.textContent('#timerChip')) === 'Всю ночь' && (await page.textContent('#time')) === '8:00:00', ends);
-    await page.click('[data-act="minutes"][data-n="5"]');
+    // 15 min is 7.5 s on this scale: room for everything before the pause.
+    await page.click('[data-act="minutes"][data-n="15"]');
     step('the battery note is only for the night', !(await page.$('#nightNote')));
     await page.click('.pbody [data-act="go"][data-to="player"].mint');
     await hideNotices();
     await page.click('#play');
     const start = await waitFor(page, 'start');
-    step('start with the scene mix', start.data.minutes === 5 && start.data.mix.fire === 0.5 && start.data.mix.rain === 0.5, JSON.stringify(start.data.mix));
+    step('start with the scene mix', start.data.minutes === 15 && start.data.mix.fire === 0.5 && start.data.mix.rain === 0.5, JSON.stringify(start.data.mix));
     const ready = await waitFor(page, 'worklet-ready');
     step('worklet running', true, 'context ' + ready.data.sampleRate + ' Hz' + (mode === 'stream' ? ' · stream' : ''));
     await stateIs('Сейчас играет');
@@ -173,9 +174,9 @@ async function run(name, mode) {
     await waitFor(page, 'resume');
     await page.click('#extend');
     const ext = await waitFor(page, 'extend');
-    step('+15 min applied by the audio thread', ext.data.end === 1200, 'end ' + ext.data.end + ' s');
-    await page.waitForFunction(() => document.querySelector('#timerChip')?.textContent === '20 мин', null, { timeout: 5000 }).catch(() => {});
-    step('timer chip shows the session timer', (await text('#timerChip')) === '20 мин', await text('#timerChip'));
+    step('+15 min applied by the audio thread', ext.data.end === 1800, 'end ' + ext.data.end + ' s');
+    await page.waitForFunction(() => document.querySelector('#timerChip')?.textContent === '30 мин', null, { timeout: 5000 }).catch(() => {});
+    step('timer chip shows the session timer', (await text('#timerChip')) === '30 мин', await text('#timerChip'));
     const end = await waitFor(page, 'end', 40000);
     step('timer ends the session', end.data.reason === 'timer', 't=' + end.data.t + ' peak=' + end.data.peak);
     step('audio was rendered (non-silent peak)', end.data.peak > 0.01 && end.data.peak < 1);
@@ -632,11 +633,96 @@ async function nightSmoke(name) {
   }
 }
 
+/** The panel «Scene» (R06–R08, T02): the picture changes, the sound does not. */
+async function sceneSmoke(name) {
+  const browser = await engines[name].launch(name === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {});
+  const errors = [], step = (s, ok, info = '') => {
+    results.push({ label: name + '/scene', s, ok });
+    console.log((ok ? 'ok  ' : 'FAIL') + ' ' + name + '/scene · ' + s + (info ? ' · ' + info : ''));
+  };
+  try {
+    const context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 879 } });
+    // Nothing here may ask where the phone is.
+    await context.addInitScript(() => { window.asked = 0; for (const k of ['getCurrentPosition', 'watchPosition']) navigator.geolocation[k] = () => { window.asked++; }; });
+    const page = await context.newPage();
+    page.on('pageerror', e => errors.push(String(e)));
+    const top = sel => page.locator('.bg-layer').last().locator(sel).count();
+    const look = async (k, v) => { await page.click(`[data-act="look"][data-k="${k}"][data-v="${v}"]`); };
+    const pressed = k => page.evaluate(k => [...document.querySelectorAll(`[data-k="${k}"][aria-pressed="true"]`)].map(b => b.dataset.v).join(), k);
+    const picture = () => page.locator('.bg-layer').last().evaluate(n => n.innerHTML.replace(/\be\d+(?=[a-z])/g, 'e'));
+    await page.goto(base);
+    await page.click('[data-act="pick"][data-id="scene:cabin"]');
+    await page.click('[data-act="open"]');
+    await page.click('#play');
+    await waitFor(page, 'worklet-ready');
+    await page.click('.dock [data-to="scene"]');
+    await page.waitForSelector('.panel.scene.open');
+    step('starts on auto, by the sounds and calm', [await pressed('time'), await pressed('season'), await pressed('weather'), await pressed('motion')].join() === 'auto,auto,sounds,calm');
+    step('by the sounds: the cabin with rain and fire has rain, drops and smoke', await top('.rain') === 2 && await top('.smoke') === 4);
+    const seen = new Set();
+    await look('season', 'spring'); // night in spring comes twice: seven pictures
+    for (const v of ['morning', 'day', 'evening', 'night']) { await look('time', v); seen.add(await picture()); }
+    for (const v of ['spring', 'summer', 'autumn', 'winter']) { await look('season', v); seen.add(await picture()); }
+    step('every time and season is another picture', seen.size === 7, seen.size + ' of 7');
+    await look('weather', 'snow');
+    step('weather by hand: snow instead of the rain that sounds', await top('.snow') === 2 && await top('.rain') === 0 && await top('.smoke') === 0);
+    await page.click('#npClose');
+    await page.click('.dock [data-to="mixer"]');
+    await page.click('[data-act="toggle"][data-src="rain"]');
+    step('with weather by hand a sound switched off changes nothing', await top('.snow') === 2);
+    await page.click('#npClose');
+    await page.click('.dock [data-to="scene"]');
+    await look('weather', 'sounds');
+    step('back to the sounds: no rain sounds, none is seen', await top('.rain') === 0 && await top('.snow') === 0 && await top('.smoke') === 4);
+    await look('weather', 'rain');
+    const moving = () => page.evaluate(() => document.getAnimations().filter(a => a.effect.target?.closest?.('.bg-layer:last-child') && a.animationName).length);
+    const calm = await moving();
+    await look('motion', 'still');
+    const still = await moving();
+    step('three modes of movement: still means still', calm > 0 && still === 0, `${calm} → ${still}`);
+    await look('motion', 'lively');
+    const id = await page.textContent('#npName');
+    await page.click('#npNext');
+    step('the next scene from the panel, the choice stays', (await page.textContent('#npName')) !== id && await pressed('weather') === 'rain' && await page.locator('.panel.scene.open').count() === 1);
+    await page.waitForTimeout(1900);
+    step('the old picture leaves after the cross-fade', await page.locator('.bg-layer').count() === 1);
+    const evs = await journal(page);
+    step('the sound was never restarted or stopped', evs.filter(e => e.ev === 'start').length === 1 && !evs.some(e => e.ev === 'end'));
+    await page.click('#npClose');
+    await page.waitForTimeout(450);
+    await page.click('.top [data-to="settings"]');
+    step('under the settings the picture rests', await page.evaluate(() => document.getAnimations().filter(a => a.effect.target?.closest?.('.stage') && a.animationName).every(a => a.playState === 'paused')));
+    await context.setOffline(true);
+    await page.waitForFunction(() => document.documentElement.dataset.offline === 'ready', null, { timeout: 30000 });
+    await page.reload();
+    await page.waitForSelector('.dock');
+    await page.click('.dock [data-to="scene"]');
+    step('after a restart without a network the choice is kept', [await pressed('time'), await pressed('season'), await pressed('weather'), await pressed('motion')].join() === 'night,winter,rain,lively' && await top('.rain') === 2);
+    step('the location was never asked for', await page.evaluate(() => window.asked) === 0);
+
+    const quiet = await browser.newContext({ locale: 'ru-RU', viewport: { width: 393, height: 805 }, reducedMotion: 'reduce' });
+    const p2 = await quiet.newPage();
+    p2.on('pageerror', e => errors.push(String(e)));
+    await p2.goto(base);
+    await p2.click('[data-act="open"]');
+    await p2.click('.dock [data-to="scene"]');
+    const run2 = () => p2.evaluate(() => document.getAnimations().filter(a => a.effect.target?.closest?.('.bg-layer:last-child') && a.animationName).length);
+    const asked = await run2();
+    await p2.click('[data-k="motion"][data-v="calm"]');
+    step('«less motion» of the system: still at first, a choice wins', asked === 0 && await run2() > 0, `${asked} → ${await run2()}`);
+    step('no page errors', errors.length === 0, errors.join(' | '));
+  } catch (error) {
+    step('exception', false, String(error).split('\n').slice(0, 6).join(' / '));
+  } finally {
+    await browser.close();
+  }
+}
+
 for (const name of wanted) {
   // Every scenario has a browser of its own: two lanes at the same time.
   await Promise.all([
     (async () => { await standalone(name); await mapSmoke(name); await atmosphereSmoke(name); await nightSmoke(name); })(),
-    (async () => { await run(name, 'direct'); if (name === 'chromium') await run(name, 'stream'); })(),
+    (async () => { await run(name, 'direct'); if (name === 'chromium') await run(name, 'stream'); await sceneSmoke(name); })(),
   ]);
 }
 server.close();

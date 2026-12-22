@@ -21,7 +21,9 @@ import { Atmosphere, tasteMark } from './ui/atmosphere.ts';
 import { tasteOf, type Taste } from './model/composer.ts';
 import { cleanPlace, defaultPlace } from './audio/space.ts';
 import { clockText, digitOpacity, NightClock } from './ui/night.ts';
-import { icon, sceneArt, sourceIcon, sourceTint } from './ui/art.ts';
+import { icon, sourceIcon, sourceTint } from './ui/art.ts';
+import { scenePicture, sceneStage } from './ui/scene.ts';
+import { cleanLook, envOf, MOTIONS, motionOf, SEASONS, TIMES, WEATHERS, type Env, type Look, type Motion } from './model/surroundings.ts';
 import { $, clock, escape, h } from './ui/dom.ts';
 import { DICTS, lang, sceneName, setLang, sourceName, sourceNote, t, type MessageKey } from './ui/i18n.ts';
 
@@ -29,10 +31,10 @@ declare const __BUILD__: string;
 export const BUILD = __BUILD__;
 
 /** Panels slide up over the player; the player stays on the page below (R09). */
-const PANELS = ['mixer', 'library', 'timer'] as const;
+const PANELS = ['mixer', 'library', 'timer', 'scene'] as const;
 type PanelScreen = (typeof PANELS)[number];
 const isPanel = (s: Screen): s is PanelScreen => (PANELS as readonly string[]).includes(s);
-type Screen = 'gallery' | 'player' | 'mixer' | 'library' | 'timer' | 'collection' | 'settings' | 'atmosphere' | 'taste';
+type Screen = 'gallery' | 'player' | 'mixer' | 'library' | 'timer' | 'scene' | 'collection' | 'settings' | 'atmosphere' | 'taste';
 /** Meta record with the last made-up mixes (R40). */
 const MADE_META = 'atmosphere';
 
@@ -64,7 +66,7 @@ let manifest: BuildManifest | null = null;
 let offlineControl: OfflineControl | null = null;
 let pcAvailable = false;
 let applyUpdate: (() => void) | null = null;
-let shownScene = '';
+let shownStage = '';
 let keeper: ScreenKeeper;
 let night: NightClock;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -145,7 +147,8 @@ async function boot(): Promise<void> {
     settings: () => settings,
     save: saveSettings,
     masterChanged: () => apply(),
-    sceneArt: () => sceneArt(current().scene),
+    // Always by night: its brightness is set for a dark picture.
+    sceneArt: () => scenePicture(current().scene, 'night', envNow().season),
     closed: () => {
       if (night.preview) { screen = 'settings'; }
       render();
@@ -201,12 +204,13 @@ async function boot(): Promise<void> {
   addEventListener('online', () => { checkPc(); void offlineControl?.verify(); });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') { if (comparing) stopCompare(); void col.flush(); }
-    else { checkPc(); live(); }
+    else { checkPc(); live(); clockScene(); }
   });
   addEventListener('pagehide', () => { void col.flush(); });
   addEventListener('blur', () => { if (comparing) stopCompare(); });
   // R29: the night clock comes after 30 s without a touch during a session.
   for (const ev of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(ev, armIdle, { capture: true, passive: true });
+  setInterval(clockScene, 60_000);
   let idleState = session.state;
   session.onChange(() => { if (session.state !== idleState) { idleState = session.state; armIdle(); } });
   render();
@@ -376,6 +380,7 @@ const atmosphere = new Atmosphere({
   open: id => { switchTo(id); screen = 'player'; render(); root.querySelector('.view')?.scrollTo(0, 0); },
   journal: (event, data) => journal.add(event, data),
   render: () => render(),
+  picture: scene => still(scene),
   sound: id => soundSheet(id),
 });
 
@@ -402,8 +407,7 @@ function soundSheet(id: SourceId): void {
 function render(): void {
   if (!col) return;
   const recipe = current();
-  const scene = (screen === 'atmosphere' || screen === 'taste' ? atmosphere.scene : undefined) ?? recipe.scene;
-  if (shownScene !== scene) setBackground(scene);
+  paintScene();
   const base = isPanel(screen) ? 'player' : screen;
   const view = { gallery: galleryHtml, player: playerHtml, collection: collectionHtml, settings: settingsHtml, atmosphere: atmosphereHtml, taste: tasteHtml }[base]();
   const old = root.querySelector('.view');
@@ -423,7 +427,7 @@ function render(): void {
 }
 
 // The panel over the player: a strip that shows and controls what plays (R51),
-// then the mixer, the library or the timer.
+// then the mixer, the library, the timer or the scene.
 let closing: ReturnType<typeof setTimeout> | null = null;
 function renderPanel(): void {
   let p = root.querySelector<HTMLElement>('.panel');
@@ -446,15 +450,15 @@ function renderPanel(): void {
     root.append(h('div', { class: 'scrim', 'data-act': 'go', 'data-to': 'player' }));
     p = root.appendChild(h('section', { class: 'panel', role: 'dialog', 'aria-modal': 'true', tabindex: '-1' }));
     p.innerHTML = `<div class="grabzone"><div class="grab"></div><div class="np">
-      <button class="pp" data-act="play" id="npPlay"></button><div class="np-text"><b id="npName"></b><span class="mini" id="npInfo"><span></span><time></time></span></div>
-      <button class="icon" data-act="go" data-to="player" id="npClose">${icon('down')}</button></div></div><div class="pbody"></div>`;
+      <button class="pp" data-act="play" id="npPlay"></button><button class="icon step" data-act="prev" id="npPrev">${icon('back')}</button><div class="np-text"><b id="npName"></b><span class="mini" id="npInfo"><span></span><time></time></span></div>
+      <button class="icon step" data-act="next" id="npNext">${icon('next')}</button><button class="icon" data-act="go" data-to="player" id="npClose">${icon('down')}</button></div></div><div class="pbody"></div>`;
     dragToClose(p);
     void p.offsetHeight; // start below the edge, so the first opening slides too
   }
   if (closing) { clearTimeout(closing); closing = null; }
   const opening = !p.classList.contains('open');
   const body = p.querySelector<HTMLElement>('.pbody')!;
-  const label = t(({ mixer: 'dock.mixer', library: 'dock.sounds', timer: 'dock.timer' } as const)[kind]);
+  const label = t(({ mixer: 'dock.mixer', library: 'dock.sounds', timer: 'dock.timer', scene: 'dock.scene' } as const)[kind]);
   // A slider under the finger is never replaced.
   if (!(dragging && p.dataset.screen === kind)) {
     const keep = p.dataset.screen === kind ? body.scrollTop : 0;
@@ -462,7 +466,7 @@ function renderPanel(): void {
     // Redrawing must not throw a keyboard user off the control in hand.
     const a = document.activeElement as HTMLElement | null;
     const held = a && body.contains(a) && a.tagName !== 'SELECT' && a.matches(':focus-visible') ? controlKey(a) : '';
-    body.innerHTML = { mixer: mixerHtml, library: libraryHtml, timer: timerHtml }[kind]();
+    body.innerHTML = { mixer: mixerHtml, library: libraryHtml, timer: timerHtml, scene: sceneHtml }[kind]();
     body.scrollTop = keep;
     body.querySelector('.scroll')?.scrollTo(cats, 0);
     if (held) body.querySelector<HTMLElement>(held)?.focus({ preventScroll: true });
@@ -470,8 +474,9 @@ function renderPanel(): void {
   p.dataset.screen = kind;
   p.setAttribute('aria-label', label);
   p.classList.toggle('tall', kind === 'library');
+  p.classList.toggle('scene', kind === 'scene');
   p.querySelector('#npName')!.textContent = nameOf(currentId);
-  p.querySelector('#npClose')!.setAttribute('aria-label', t('nav.close'));
+  for (const [id, key] of [['#npClose', 'nav.close'], ['#npPrev', 'player.prev'], ['#npNext', 'player.next']] as const) p.querySelector(id)!.setAttribute('aria-label', t(key));
   p.inert = false;
   p.classList.add('open');
   root.querySelector('.scrim')!.classList.add('on');
@@ -508,16 +513,54 @@ function dragToClose(p: HTMLElement): void {
   zone.addEventListener('pointercancel', end);
 }
 
-function setBackground(scene: Recipe['scene']): void {
-  shownScene = scene;
-  let bg = root.querySelector('.bg');
-  if (!bg) bg = root.insertBefore(h('div', { class: 'bg' }), root.firstChild);
+const calmer = matchMedia('(prefers-reduced-motion:reduce)');
+/** The mix on the screen: what is made up there, else the open composition. */
+const onScreen = (): Recipe => (screen === 'atmosphere' || screen === 'taste' ? atmosphere.shown : undefined) ?? current();
+const envNow = (r = onScreen()): Env => envOf(settings.look, r.layers.filter(l => l.on && l.level > 0).map(l => l.source), new Date());
+const motionNow = (): Motion => motionOf(settings.look, calmer.matches);
+/** A small still picture in the light of the hour. */
+const still = (scene: Recipe['scene'], cls?: string): string => { const e = envNow(); return scenePicture(scene, e.time, e.season, cls); };
+
+/** Redraw the background when something in it has changed; true if it has. */
+function paintScene(): boolean {
+  const { scene } = onScreen(), env = envNow(), motion = motionNow();
+  const key = JSON.stringify([scene, env, motion]);
+  if (key === shownStage) return false;
+  shownStage = key;
+  const bg = root.querySelector<HTMLElement>('.bg') ?? root.insertBefore(h('div', { class: 'bg' }), root.firstChild);
+  bg.dataset.scene = scene;
   const layer = h('div', { class: 'bg-layer' });
-  layer.innerHTML = sceneArt(scene);
+  layer.innerHTML = sceneStage(scene, env, motion);
   bg.append(layer);
   requestAnimationFrame(() => layer.classList.add('in'));
   // Older layers leave after the cross-fade.
-  setTimeout(() => { while (bg!.children.length > 1) bg!.firstElementChild!.remove(); }, 1600);
+  setTimeout(() => { while (bg.children.length > 1) bg.firstElementChild!.remove(); }, 1600);
+  return true;
+}
+
+/** «Auto» follows the clock while the app stays open. */
+function clockScene(): void {
+  if (!document.hidden && paintScene() && screen === 'scene') render();
+}
+
+// R06–R08: the picture only. The sounds never change from here.
+function sceneHtml(): string {
+  const look = settings.look, env = envNow(), motion = motionNow();
+  const choice = (k: keyof Look, v: string, text: MessageKey, on: boolean, art = '') => `<button data-act="look" data-k="${k}" data-v="${v}" aria-pressed="${on}">${art}<span>${t(text)}</span></button>`;
+  const row = (title: MessageKey, now: MessageKey | null, body: string) =>
+    `<div class="lookrow" role="group" aria-label="${t(title)}"><p class="mini"><span>${t(title)}</span>${now ? `<b>${t('look.now', { x: t(now).toLowerCase() })}</b>` : ''}</p>${body}</div>`;
+  const follows = look.weather === 'sounds';
+  return row('look.time', look.time === 'auto' ? `time.${env.time}` : null,
+      `<div class="pick five">${(['auto', ...TIMES] as const).map(v => choice('time', v, v === 'auto' ? 'look.auto' : `time.${v}`, look.time === v)).join('')}</div>`) +
+    row('look.season', look.season === 'auto' ? `season.${env.season}` : null,
+      `<div class="pick five">${(['auto', ...SEASONS] as const).map(v => choice('season', v, v === 'auto' ? 'look.auto' : `season.${v}`, look.season === v)).join('')}</div>`) +
+    row('look.weather', follows ? `weather.${env.weather}` : null,
+      `<div class="pick">${choice('weather', 'sounds', 'look.sounds', follows)}</div>
+       <div class="pick five tall">${WEATHERS.map(v => choice('weather', v, `weather.${v}`, look.weather === v, icon('sky-' + v))).join('')}</div>
+       <p class="mini">${t(follows ? 'look.follows' : 'look.free')}</p>`) +
+    row('look.motion', null,
+      `<div class="pick three">${MOTIONS.map(v => choice('motion', v, `motion.${v}`, motion === v)).join('')}</div>
+       ${look.motion === 'auto' && calmer.matches ? `<p class="mini">${t('look.reduced')}</p>` : ''}`);
 }
 
 const head = (title: string, back: Screen | null = 'player') =>
@@ -539,7 +582,7 @@ function galleryHtml(): string {
 function tile(id: string, chosen: boolean, act: string): string {
   const dirty = col.dirty(id), fav = settings.favourite === id;
   return `<button class="tile ${chosen ? 'chosen' : ''}" data-act="${act}" data-id="${escape(id)}" aria-pressed="${chosen}">
-    ${sceneArt(col.working(id).scene, 'thumb')}
+    ${still(col.working(id).scene, 'thumb')}
     <span class="tile-name">${dirty ? `<i class="dot" role="img" aria-label="${t('collection.changed')}"></i>` : ''}${escape(nameOf(id))}</span>
     ${fav ? `<span class="fav" role="img" aria-label="${t('collection.favMark')}">${icon('star', true)}</span>` : ''}
   </button>`;
@@ -576,6 +619,7 @@ function playerHtml(): string {
     <button data-act="go" data-to="mixer">${icon('mix')}<span>${t('dock.mixer')}</span></button>
     <button data-act="go" data-to="library">${icon('lib')}<span>${t('dock.sounds')}</span></button>
     <button data-act="go" data-to="timer">${icon('clock')}<span>${t('dock.timer')}</span></button>
+    <button data-act="go" data-to="scene">${icon('landscape')}<span>${t('dock.scene')}</span></button>
    </nav>`;
 }
 
@@ -766,7 +810,7 @@ function nightSettingsHtml(): string {
   const n = settings.night;
   const sample = `<b>${clockText(new Date(2026, 0, 1, 21, 17))}</b>`;
   const cards = NIGHT_MODES.map(m => `<button class="ncard ${m}" data-act="nightMode" data-mode="${m}" aria-pressed="${n.mode === m}">
-      <i>${m === 'autolock' ? icon('moon') : m === 'scene' ? sceneArt(current().scene, 'thumb') + sample : sample}</i>${t(('night.mode.' + m) as MessageKey)}</button>`).join('');
+      <i>${m === 'autolock' ? icon('moon') : m === 'scene' ? scenePicture(current().scene, 'night', envNow().season) + sample : sample}</i>${t(('night.mode.' + m) as MessageKey)}</button>`).join('');
   const desc = `<p class="mini">${t(('night.desc.' + n.mode) as MessageKey)}</p>`;
   if (n.mode === 'autolock') return `<div class="ncards">${cards}</div>${desc}`;
   const pct = clockPercent(n.level);
@@ -775,7 +819,7 @@ function nightSettingsHtml(): string {
   return `<div class="ncards">${cards}</div>${desc}${bar}
     <div class="glass">
      <button class="nightface" data-act="nightPreview" aria-label="${t('night.preview')}">
-      ${n.mode === 'scene' ? `<span class="nf-bg">${sceneArt(current().scene, 'thumb')}</span>` : ''}
+      ${n.mode === 'scene' ? `<span class="nf-bg">${scenePicture(current().scene, 'night', envNow().season)}</span>` : ''}
       <span class="nf-digits">${clockText(new Date())}</span></button>
      <p class="mini center">${t('night.preview')}</p>
      <div class="line">${t('night.color')}<span class="swatches">${CLOCK_COLORS.map((c, i) =>
@@ -1054,6 +1098,12 @@ root.addEventListener('click', e => {
       journal.add('language', { choice: settings.language, lang: lang() });
       render();
       break;
+    }
+    case 'look': {
+      const key = d.k as keyof Look;
+      settings.look = cleanLook({ ...settings.look, [key]: d.v });
+      saveSettings();
+      journal.add('look', { ...settings.look }); render(); break;
     }
     case 'nightMode':
       settings.night.mode = d.mode as NightMode; saveSettings();
