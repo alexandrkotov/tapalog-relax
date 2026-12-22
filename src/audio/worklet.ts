@@ -31,6 +31,7 @@ class RelaxProcessor extends AudioWorkletProcessor {
         case 'forest': this.core.nature.setRecording(m.pcm); break;
         case 'loop': this.core.setLoop(m.source, m.pcm); break;
         case 'calls': this.core.setCalls(m.source, m.pcm); break;
+        case 'own': this.core.setOwn(m.slot, m.id, m.pcm); break;
         case 'gaps': this.core.setGaps(m.gaps); break;
         case 'dynamics': this.core.setDynamics(m.dynamics); break;
         case 'places': this.core.setPlaces(m.places, m.glide); break;

@@ -1,12 +1,12 @@
 // Sharing a composition (R17, T05). The whole recipe is inside the link, after
 // «#»: a browser never sends that part to a server. Only names of sounds that
-// ship with the app can get in, so nothing personal does. The same text is the
+// ship with the app can get in: own recordings stay on the phone. The same text is the
 // QR code. A file is a .trelax backup with one composition.
 
 import { isSourceId, SOURCE_IDS } from '../audio/sources.ts';
 import type { Point } from '../audio/space.ts';
 import { BACKUP_APP, BACKUP_VERSION, type Backup } from './backup.ts';
-import { cleanRecipe, cloneRecipe, isSceneId, type Layer, type Recipe } from './recipe.ts';
+import { cleanRecipe, isSceneId, withoutOwn, type Layer, type Recipe } from './recipe.ts';
 
 /** Raised only when an older app could not read the link rightly. */
 export const SHARE_VERSION = 1;
@@ -39,7 +39,7 @@ function unpackPath(q: unknown): Point[] | undefined {
 
 /** «1.» and the recipe: the part of the link after #c=. */
 export function encodeShare({ name, recipe }: Shared): string {
-  const r = cleanRecipe(recipe), { timer: m } = r;
+  const r = cleanRecipe(withoutOwn(recipe)), { timer: m } = r;
   const layers = r.layers.map(({ source, level, on, every, place: p }: Layer) => {
     const l: unknown[] = [source, level, on ? 1 : 0, every ?? null, p ? [p.move, p.at, p.speed, ...(p.path ? [packPath(p.path), p.loop ? 1 : 0] : [])] : null];
     while (l.at(-1) === null) l.pop();
@@ -85,5 +85,5 @@ export function readShare(text: string): ReadShare {
 
 /** One composition as a .trelax file. A scene goes as a composition of its own, so it never takes the place of the scene there. */
 export function shareFile({ name, recipe }: Shared, id: string, build: string, now = Date.now()): Backup {
-  return { app: BACKUP_APP, version: BACKUP_VERSION, created: now, build, settings: {}, compositions: [{ id, name, recipe: cloneRecipe(recipe), created: now, updated: now }] };
+  return { app: BACKUP_APP, version: BACKUP_VERSION, created: now, build, settings: {}, compositions: [{ id, name, recipe: withoutOwn(recipe), created: now, updated: now }] };
 }

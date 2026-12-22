@@ -7,14 +7,14 @@ import { FADE_TYPES, type FadeType } from '../audio/envelope.ts';
 import { cleanPlace, defaultPlace, type Place, type Places } from '../audio/space.ts';
 import { isDynamics, type Dynamics } from '../audio/sleep.ts';
 import { silentMix, type MixLevels } from '../audio/protocol.ts';
-import { isSourceId, type SourceId } from '../audio/sources.ts';
+import { isOwn, isSoundId, OWN_LAYERS, type OwnId, type SoundId } from '../audio/sources.ts';
 
 export const SCENE_IDS = ['lake', 'ocean', 'stream', 'fireplace', 'cabin', 'meadow'] as const;
 export type SceneId = (typeof SCENE_IDS)[number];
 export const isSceneId = (x: unknown): x is SceneId => typeof x === 'string' && (SCENE_IDS as readonly string[]).includes(x);
 
 export interface Layer {
-  source: SourceId;
+  source: SoundId;
   /** 0…100, kept while the layer is muted (R10). */
   level: number;
   on: boolean;
@@ -67,13 +67,18 @@ export function cleanTimer(x: unknown): TimerConfig {
   return d;
 }
 
+export const ownLayers = (r: Recipe): OwnId[] => r.layers.map(l => l.source).filter(isOwn);
+/** For a link, a QR code or a file for someone else: recordings are personal. */
+export const withoutOwn = (r: Recipe): Recipe => ({ ...cloneRecipe(r), layers: cloneRecipe(r).layers.filter(l => !isOwn(l.source)) });
+
 /** Validate a stored recipe. Unknown sources are dropped, duplicates merged. */
 export function cleanRecipe(x: unknown, fallbackScene: SceneId = 'lake'): Recipe {
   const r = (x ?? {}) as Partial<Recipe>;
   const layers: Layer[] = [];
   for (const raw of Array.isArray(r.layers) ? r.layers : []) {
     const l = raw as Partial<Layer>;
-    if (!isSourceId(l.source) || layers.some(k => k.source === l.source)) continue;
+    if (!isSoundId(l.source) || layers.some(k => k.source === l.source)) continue;
+    if (isOwn(l.source) && layers.filter(k => isOwn(k.source)).length >= OWN_LAYERS) continue;
     const every = isEpisodic(l.source) ? cleanEvery(l.every) : undefined;
     const place = cleanPlace(l.source, l.place);
     layers.push({ source: l.source, level: level(l.level, 50), on: typeof l.on === 'boolean' ? l.on : true, ...(every === undefined ? {} : { every }), ...(place ? { place } : {}) });

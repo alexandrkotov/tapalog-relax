@@ -53,6 +53,20 @@ export function isSourceId(x: unknown): x is SourceId {
   return typeof x === 'string' && (SOURCE_IDS as readonly string[]).includes(x);
 }
 
+/** A sound the user recorded or chose from a file (R14). It exists on this phone only. */
+export type OwnId = `own-${string}`;
+/** Whatever can be in a composition. */
+export type SoundId = SourceId | OwnId;
+export const isOwn = (id: SoundId): id is OwnId => id.startsWith('own-');
+export const isOwnId = (x: unknown): x is OwnId => typeof x === 'string' && /^own-[a-z0-9]{6,40}$/.test(x);
+export const isSoundId = (x: unknown): x is SoundId => isSourceId(x) || isOwnId(x);
+/** Own sounds in one composition. */
+export const OWN_LAYERS = 4;
+/** Places for them in the engine: two compositions, one fading into the other. */
+export const OWN_SLOTS = 2 * OWN_LAYERS;
+/** Level given when a sound is added from the library (R11). */
+export const startLevel = (id: SoundId): number => (isOwn(id) ? 50 : SOURCES[id].start);
+
 /** Park–Miller, independent from the P0 generator. */
 function rng(seed: number): () => number {
   let s = Math.floor(Math.abs(seed)) % 2147483647 || 1;
@@ -416,6 +430,26 @@ export class LoopVoice implements Voice {
     this.right = pcm[this.cursor + 1] / 32768;
     this.cursor += 2;
     if (this.cursor >= pcm.length) this.cursor = 0;
+  }
+}
+
+/** An own sound: one channel, already made into a seamless loop (own.ts). */
+export class OwnVoice implements Voice {
+  left = 0;
+  right = 0;
+  private pcm: Int16Array | null = null;
+  private cursor = 0;
+  get loaded(): boolean { return this.pcm !== null; }
+  load(pcm: Int16Array): void {
+    this.pcm = pcm.length ? pcm : null;
+    this.cursor = 0;
+    this.left = this.right = 0;
+  }
+  next(): void {
+    const pcm = this.pcm;
+    if (!pcm) return;
+    this.left = this.right = pcm[this.cursor] / 32768;
+    if (++this.cursor >= pcm.length) this.cursor = 0;
   }
 }
 

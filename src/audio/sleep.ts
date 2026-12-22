@@ -4,7 +4,7 @@
 
 import { isEpisodic } from './episodes.ts';
 import { smoothstep } from './nature.ts';
-import type { SourceId } from './sources.ts';
+import type { SoundId, SourceId } from './sources.ts';
 
 /**
  * Marks as shares of the timer: of 60 minutes these are 15, 30, 40 and 50.
@@ -16,7 +16,7 @@ export const MARKS = { start: 1 / 4, birds: 1 / 2, quiet: 2 / 3, base: 5 / 6 } a
 /** 0 before from, 1 after to, smooth between. */
 const ease = (p: number, from: number, to: number) => smoothstep(Math.max(0, Math.min(1, (p - from) / (to - from))));
 
-type Levels = Readonly<Record<SourceId, number>>;
+type Levels = Readonly<Partial<Record<SoundId, number>>>;
 const FALLING: readonly SourceId[] = ['wind', 'crickets'];
 
 /**
@@ -24,12 +24,12 @@ const FALLING: readonly SourceId[] = ['wind', 'crickets'];
  * but wind must not turn silent twenty minutes early.
  */
 export function keeperOf(mix: Levels): SourceId | null {
-  for (const id of Object.keys(mix) as SourceId[]) if (mix[id] > 0 && !isEpisodic(id) && !FALLING.includes(id)) return null;
-  return FALLING.find(id => mix[id] > 0) ?? null;
+  for (const id of Object.keys(mix) as SoundId[]) if (mix[id]! > 0 && !isEpisodic(id) && !(FALLING as readonly SoundId[]).includes(id)) return null;
+  return FALLING.find(id => mix[id]! > 0) ?? null;
 }
 
 /** What is left of a sound at progress p, 1…0. The timer's own fade comes on top. */
-export function sleepGain(id: SourceId, p: number, keeper: SourceId | null): number {
+export function sleepGain(id: SoundId, p: number, keeper: SourceId | null): number {
   if (id === keeper) return 1;
   switch (id) {
     case 'birds': return (1 - 0.4 * ease(p, MARKS.start, MARKS.birds)) * (1 - ease(p, MARKS.birds, MARKS.quiet));
@@ -40,7 +40,7 @@ export function sleepGain(id: SourceId, p: number, keeper: SourceId | null): num
 }
 
 /** Pauses between episodes grow on the way: birds from the first quarter on. */
-export function sleepStretch(id: SourceId, p: number): number {
+export function sleepStretch(id: SoundId, p: number): number {
   return id === 'birds' ? 1 + 3 * ease(p, MARKS.start, MARKS.birds) : 1 + ease(p, MARKS.birds, MARKS.quiet);
 }
 

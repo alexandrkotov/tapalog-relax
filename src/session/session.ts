@@ -6,7 +6,8 @@ import { makePlan, type Plan } from '../audio/envelope.ts';
 import type { Gaps } from '../audio/episodes.ts';
 import type { Dynamics } from '../audio/sleep.ts';
 import type { Places } from '../audio/space.ts';
-import type { CoreStatus, FromWorklet, MixLevels } from '../audio/protocol.ts';
+import { ownIn, type CoreStatus, type FromWorklet, type MixLevels } from '../audio/protocol.ts';
+import type { OwnId } from '../audio/sources.ts';
 import { SCENE_GLIDE_SECONDS } from '../audio/core.ts';
 import type { TimerConfig } from '../model/recipe.ts';
 import type { Journal, KeyValueStore } from '../platform/journal.ts';
@@ -35,7 +36,7 @@ export const NIGHT_MASTER_SCALE = 0.5;
 export const CALL_RESUME_FADE = 5;
 export const HOLD_STOP_FADE = 3;
 
-const audibleMix = (mix: MixLevels) => Object.values(mix).some(v => v > 0);
+const audibleMix = (mix: MixLevels) => Object.values(mix).some(v => v! > 0);
 
 export type SessionState = 'ready' | 'preparing' | 'playing' | 'paused' | 'interrupted' | 'ended' | 'error';
 export type PauseReason = 'user' | 'system' | 'media' | 'other-instance' | 'remote';
@@ -46,7 +47,8 @@ export type InterruptKind = 'call' | 'output' | 'other';
 export interface EnginePort {
   /** fresh: a new session (see AudioEngine.unlock); true when the context was replaced. */
   unlock(fresh?: boolean): boolean | void;
-  prepare(): Promise<void>;
+  /** own: own sounds that must be there from the first moment. */
+  prepare(own?: readonly OwnId[]): Promise<void>;
   start(runId: number, plan: Plan, mix: MixLevels, master: number, speed?: number, balance?: boolean): void;
   setMix(mix: MixLevels, glide?: number): void;
   setGaps(gaps: Gaps): void;
@@ -175,7 +177,7 @@ export class Session {
     this.cancelIdle();
     try {
       if (this.engine.unlock(true)) this.journal.add('context-renewed', { runId });
-      await this.engine.prepare();
+      await this.engine.prepare(ownIn(s.mix));
     } catch (error) {
       if (runId !== this.runId) return;
       this.error = String(error);
@@ -386,7 +388,7 @@ export function planFor(t: TimerConfig): Plan {
 
 /** Journal form of a mix: only the sources that sound. */
 export function compact(mix: MixLevels): Record<string, number> {
-  return Object.fromEntries(Object.entries(mix).filter(([, v]) => v > 0));
+  return Object.fromEntries(Object.entries(mix).filter((e): e is [string, number] => e[1]! > 0));
 }
 
 function round(x: number, digits = 1): number {

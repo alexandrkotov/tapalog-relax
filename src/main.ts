@@ -3,14 +3,15 @@
 import './ui/styles.css';
 import { AudioEngine, type OutputMode } from './audio/engine.ts';
 import { FADE_TYPES, fadeCurve, gainAt, type Plan } from './audio/envelope.ts';
-import { CATEGORIES, SOURCE_IDS, SOURCES, type Category, type SourceId } from './audio/sources.ts';
+import { CATEGORIES, isOwn, OWN_LAYERS, SOURCE_IDS, SOURCES, startLevel, type Category, type OwnId, type SoundId, type SourceId } from './audio/sources.ts';
 import { builtinId, Collection } from './model/collection.ts';
 import { EVERY_AUTO, EVERY_STEPS, GAP_CHOICES, gapOf, isEpisodic, type Every, type Gap } from './audio/episodes.ts';
 import { DYNAMICS, keeperOf, MARKS, sleepGain, type Dynamics } from './audio/sleep.ts';
-import { ALL_NIGHT, ATTACKS, audible, cloneRecipe, DURATIONS, gapsOf, mixOf, placesOf, sameRecipe, type Recipe } from './model/recipe.ts';
+import { ALL_NIGHT, ATTACKS, audible, DURATIONS, gapsOf, mixOf, ownLayers, placesOf, sameRecipe, withoutOwn, type Recipe } from './model/recipe.ts';
 import { IdbRepository, MemoryRepository, type Repository } from './model/repository.ts';
 import { quickExample } from './model/scenes.ts';
-import { BACKUP_MAX_BYTES, chosen, makeBackup, mergeSettings, planRestore, readBackup, type Backup, type PlanItem } from './model/backup.ts';
+import { IdbOwnStore, MemoryOwnStore, OWN_NAME, ownSound, OwnSounds, type OwnSound } from './model/own.ts';
+import { absentSounds, BACKUP_MAX_BYTES, backupHead, backupParts, backupSounds, chosen, makeBackup, mergeSettings, planRestore, readBackup, type Backup, type PlanItem } from './model/backup.ts';
 import { readShare, shareFile, shareLink, type Shared } from './model/share.ts';
 import { cleanSettings, CLOCK_COLORS, CLOCK_STEPS, clockPercent, detectLang, GESTURES, LANGS, NIGHT_AFTER, NIGHT_MODES, SETTINGS_META, type AppSettings, type Gesture, type NightAfter, type NightMode } from './model/settings.ts';
 import { Journal } from './platform/journal.ts';
@@ -23,6 +24,7 @@ import { Atmosphere, tasteMark } from './ui/atmosphere.ts';
 import { tasteOf, type Taste } from './model/composer.ts';
 import { cleanPlace, defaultPlace } from './audio/space.ts';
 import { clockText, digitOpacity, NightClock } from './ui/night.ts';
+import { OwnScreen } from './ui/own.ts';
 import { icon, sourceIcon, sourceTint } from './ui/art.ts';
 import { pictures, ready, scenePicture, sceneStage } from './ui/scene.ts';
 import { cleanLook, envOf, MOTIONS, motionOf, SEASONS, TIMES, WEATHERS, type Env, type Look, type Motion } from './model/surroundings.ts';
@@ -33,10 +35,10 @@ declare const __BUILD__: string;
 export const BUILD = __BUILD__;
 
 /** Panels slide up over the player; the player stays on the page below (R09). */
-const PANELS = ['mixer', 'library', 'timer', 'scene'] as const;
+const PANELS = ['mixer', 'library', 'timer', 'scene', 'own'] as const;
 type PanelScreen = (typeof PANELS)[number];
 const isPanel = (s: Screen): s is PanelScreen => (PANELS as readonly string[]).includes(s);
-type Screen = 'gallery' | 'player' | 'mixer' | 'library' | 'timer' | 'scene' | 'collection' | 'settings' | 'atmosphere' | 'taste';
+type Screen = 'gallery' | 'player' | 'mixer' | 'library' | 'timer' | 'scene' | 'own' | 'collection' | 'settings' | 'atmosphere' | 'taste';
 /** Meta record with the last made-up mixes (R40). */
 const MADE_META = 'atmosphere';
 /** When the last backup was saved (R16). */
@@ -56,7 +58,8 @@ let currentId = builtinId('lake');
 let screen: Screen = 'gallery';
 let backTo: Screen = 'player';
 let galleryPick = currentId;
-let category: Category | 'all' = 'all';
+let sounds: OwnSounds;
+let category: Category | 'all' | 'own' = 'all';
 let collectionTab: 'mine' | 'catalog' = 'mine';
 let comparing = false;
 let mixerTab: 'list' | 'map' = 'list';
@@ -101,6 +104,16 @@ async function openRepository(): Promise<Repository> {
   }
 }
 
+/** Own sounds have a database of their own: without it the rest works as before. */
+async function openSounds(): Promise<OwnSounds> {
+  const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('IndexedDB timeout')), 4000));
+  try { return await Promise.race([IdbOwnStore.open().then(store => OwnSounds.open(store)), timeout]); }
+  catch (error) {
+    journal.add('own-storage-fallback', { message: String(error) });
+    return OwnSounds.open(new MemoryOwnStore());
+  }
+}
+
 // iOS home-screen app with a translucent status bar: iOS makes the page window
 // one status-bar height shorter than the screen (879 of 926 pt on the test
 // iPhone) and leaves a native strip below it. A page cannot draw there:
@@ -130,7 +143,9 @@ async function boot(): Promise<void> {
   addEventListener('pageshow', refit);
   document.addEventListener('visibilitychange', refit);
   new ResizeObserver(refit).observe(document.querySelector('main')!);
-  const repo = await openRepository();
+  const [repo, own] = await Promise.all([openRepository(), openSounds()]);
+  sounds = own;
+  engine.ownPcm = id => sounds.pcm(id);
   col = await Collection.open(repo, (error, what) => {
     journal.add('write-error', { what, message: String(error) });
     notice(t('notice.writeFail', { what }), 'warn', undefined, true);
@@ -142,7 +157,7 @@ async function boot(): Promise<void> {
   session = new Session(engine, journal, store, input, speed);
   engine.on(m => {
     session.handle(m);
-    if (m.type === 'status') map.status(m.status.phases);
+    if (m.type === 'status') map.status(m.status);
   });
   watchPlatform(journal, session);
   keeper = new ScreenKeeper(journal);
@@ -179,6 +194,8 @@ async function boot(): Promise<void> {
     if (session.state !== prevState) {
       prevState = session.state;
       atmosphere.sessionChanged();
+      // Play came from the lock screen: the preview makes room.
+      if (session.active) ownScreen.halt();
       if (session.state !== 'playing' && comparing) stopCompare();
       render();
       return;
@@ -227,7 +244,8 @@ async function boot(): Promise<void> {
 function armIdle(): void {
   if (idleTimer) clearTimeout(idleTimer);
   idleTimer = null;
-  if (!col || night.open) return; // the open clock holds the screen itself
+  // The open clock and a recording hold the screen themselves.
+  if (!col || night.open || ownScreen.isRecording) return;
   // Only while it sounds: a paused phone may lock as usual.
   const sounding = () => session.state === 'playing' || session.state === 'preparing';
   if (settings.night.mode === 'autolock' || !sounding()) { void keeper.keep(false, 'idle-off'); return; }
@@ -253,10 +271,12 @@ function buzz(): void {
 
 // ---------- navigation and composition switching ----------
 function go(next: Screen): void {
+  if (screen === 'own' && next !== 'own' && !ownScreen.mayLeave()) return;
   if (comparing) stopCompare();
   if (next === 'gallery') galleryPick = currentId;
   if (next === 'atmosphere') atmosphere.enter();
   else if (next !== 'taste') atmosphere.leave();
+  if (next === 'own') ownScreen.enter();
   if (screen === 'player' || screen === 'mixer') backTo = screen;
   screen = next;
   document.querySelectorAll('#toasts [data-passing]').forEach(n => n.remove());
@@ -298,7 +318,7 @@ function edit(fn: (r: Recipe) => void, record = true): void {
   apply();
 }
 
-function toggleLayer(source: SourceId): void {
+function toggleLayer(source: SoundId): void {
   edit(r => {
     const l = r.layers.find(x => x.source === source);
     if (l) l.on = !l.on;
@@ -307,16 +327,17 @@ function toggleLayer(source: SourceId): void {
   journal.add('layer', { source, on: l?.on, level: l?.level });
 }
 
-function removeLayer(source: SourceId): void {
+function removeLayer(source: SoundId): void {
   edit(r => { r.layers = r.layers.filter(l => l.source !== source); });
   journal.add('layer-remove', { source, from: 'mixer' });
 }
 
-function libraryTap(source: SourceId): void {
+function libraryTap(source: SoundId): void {
   const has = current().layers.some(l => l.source === source);
+  if (!has && isOwn(source) && ownLayers(current()).length >= OWN_LAYERS) { notice(t('own.limit', { n: OWN_LAYERS }), 'warn'); return; }
   edit(r => {
     if (has) r.layers = r.layers.filter(l => l.source !== source);
-    else r.layers.push({ source, level: SOURCES[source].start, on: true });
+    else r.layers.push({ source, level: startLevel(source), on: true });
   });
   journal.add(has ? 'layer-remove' : 'layer-add', { source });
 }
@@ -392,7 +413,8 @@ const atmosphere = new Atmosphere({
 });
 
 /** R41: a sound's preferences and where it comes from. */
-function soundSheet(id: SourceId): void {
+function soundSheet(id: SoundId): void {
+  if (isOwn(id)) { ownSheet(id); return; }
   const taste = tasteOf(settings.sounds, id), fav = taste === 'favourite', ban = taste === 'excluded';
   const origin = (['forest', 'birds', 'owl', 'fan'].includes(id) ? 'library.origin.' + id : 'taste.synth') as MessageKey;
   const option = (value: Exclude<Taste, null>, on: boolean, art: string, name: MessageKey, note: MessageKey) =>
@@ -410,9 +432,79 @@ function soundSheet(id: SourceId): void {
   });
 }
 
+// ---------- own sounds (R14, R26) ----------
+const ownScreen = new OwnScreen(root, {
+  sounds: () => sounds,
+  saved: id => {
+    const name = ownSound(id)!.name, room = ownLayers(current()).length < OWN_LAYERS;
+    if (room) { edit(r => { r.layers.push({ source: id, level: startLevel(id), on: true }); }); journal.add('layer-add', { source: id }); }
+    category = 'own';
+    go('library');
+    notice(t(room ? 'own.added' : 'own.kept', { name, n: OWN_LAYERS }));
+  },
+  leave: () => go('library'),
+  render: () => render(),
+  awake: on => { void keeper.keep(on, 'record'); if (!on) armIdle(); },
+  megabytes: bytes => mb(bytes),
+  journal: (event, data) => journal.add(event, data),
+});
+
+function newSound(): void {
+  if (session.active) {
+    sheet(t('own.new'), `<p>${t('own.stopFirst')}</p><div class="row"><button data-close>${t('save.cancel')}</button><button class="mint" id="ownStop">${t('player.stop')}</button></div>`, s => {
+      s.querySelector<HTMLButtonElement>('#ownStop')!.onclick = () => { closeSheet(); session.stop(); newSound(); };
+    });
+    return;
+  }
+  go('own');
+}
+
+function ownSheet(id: OwnId): void {
+  const s = ownSound(id);
+  if (!s) return;
+  sheet(s.name, `<button class="option" data-x="rename">${t('own.rename')}</button><button class="option danger" data-x="delete">${t('own.delete')}</button>`, box => {
+    box.querySelector<HTMLButtonElement>('[data-x="rename"]')!.onclick = () => askName(t('own.rename'), s.name, name => {
+      void sounds.rename(id, name).then(render, error => { journal.add('write-error', { what: 'own', message: String(error) }); notice(t('notice.writeFail', { what: s.name }), 'warn'); });
+    }, OWN_NAME);
+    box.querySelector<HTMLButtonElement>('[data-x="delete"]')!.onclick = () => deleteSheet(s);
+  });
+}
+
+/** R26: what will miss the sound is said before it goes. */
+function deleteSheet(s: OwnSound): void {
+  const uses = col.using(s.id);
+  sheet(t('own.deleteAsk', { name: s.name }), `${uses.length ? `<p>${t('own.usedIn')}</p><ul class="uses">${uses.map(c => `<li>${escape(nameOf(c.id))}</li>`).join('')}</ul><p class="mini">${t('own.usedNote')}</p>` : `<p class="mini">${t('own.unused')}</p>`}
+    <p class="mini">${t('own.deleteNote')}</p><div class="row"><button data-close>${t('own.keep')}</button><button class="danger" id="ownDelete">${t('own.delete')}</button></div>`, box => {
+    const ok = box.querySelector<HTMLButtonElement>('#ownDelete')!;
+    ok.onclick = () => { ok.disabled = true; void deleteOwn(s, uses.length); };
+  });
+}
+
+async function deleteOwn(s: OwnSound, uses: number): Promise<void> {
+  if (comparing) stopCompare();
+  try {
+    await col.dropSource(s.id);
+    apply();
+    await sounds.remove([s.id]);
+  } catch (error) {
+    journal.add('own-delete-fail', { id: s.id, message: String(error) });
+    closeSheet();
+    notice(t('own.deleteFail'), 'warn');
+    render();
+    return;
+  }
+  engine.forget(s.id);
+  journal.add('own-delete', { id: s.id, uses });
+  closeSheet();
+  notice(t('own.deleted', { name: s.name }));
+  render();
+}
+
 // ---------- rendering ----------
 function render(): void {
   if (!col) return;
+  // Some other way led out of it: nothing may keep listening or playing.
+  if (screen !== 'own') ownScreen.reset();
   const recipe = current();
   paintScene();
   const base = isPanel(screen) ? 'player' : screen;
@@ -465,23 +557,29 @@ function renderPanel(): void {
   if (closing) { clearTimeout(closing); closing = null; }
   const opening = !p.classList.contains('open');
   const body = p.querySelector<HTMLElement>('.pbody')!;
-  const label = t(({ mixer: 'dock.mixer', library: 'dock.sounds', timer: 'dock.timer', scene: 'dock.scene' } as const)[kind]);
+  const label = t(({ mixer: 'dock.mixer', library: 'dock.sounds', timer: 'dock.timer', scene: 'dock.scene', own: 'own.new' } as const)[kind]);
   // A slider under the finger is never replaced.
-  if (!(dragging && p.dataset.screen === kind)) {
+  if (!(p.dataset.screen === kind && (dragging || (kind === 'own' && !ownScreen.stale)))) {
     const keep = p.dataset.screen === kind ? body.scrollTop : 0;
     const cats = body.querySelector('.scroll')?.scrollLeft ?? 0;
     // Redrawing must not throw a keyboard user off the control in hand.
     const a = document.activeElement as HTMLElement | null;
     const held = a && body.contains(a) && a.tagName !== 'SELECT' && a.matches(':focus-visible') ? controlKey(a) : '';
-    body.innerHTML = { mixer: mixerHtml, library: libraryHtml, timer: timerHtml, scene: sceneHtml }[kind]();
+    body.innerHTML = { mixer: mixerHtml, library: libraryHtml, timer: timerHtml, scene: sceneHtml, own: () => ownScreen.html() }[kind]();
     body.scrollTop = keep;
     body.querySelector('.scroll')?.scrollTo(cats, 0);
     if (held) body.querySelector<HTMLElement>(held)?.focus({ preventScroll: true });
+    if (kind === 'own') {
+      ownScreen.wake();
+      // The button that led here is gone: the keyboard stays in the panel.
+      if (!p.contains(document.activeElement)) p.focus({ preventScroll: true });
+    }
   }
   p.dataset.screen = kind;
   p.setAttribute('aria-label', label);
   p.classList.toggle('tall', kind === 'library');
   p.classList.toggle('scene', kind === 'scene');
+  p.classList.toggle('own', kind === 'own');
   p.querySelector('#npName')!.textContent = nameOf(currentId);
   for (const [id, key] of [['#npClose', 'nav.close'], ['#npPrev', 'player.prev'], ['#npNext', 'player.next']] as const) p.querySelector(id)!.setAttribute('aria-label', t(key));
   p.inert = false;
@@ -656,7 +754,7 @@ const nearest = (g: Gap): Gap => {
   return [pick(g[0]), pick(g[1])];
 };
 
-function setEvery(source: SourceId, every: Every | undefined): void {
+function setEvery(source: SoundId, every: Every | undefined): void {
   edit(r => {
     const l = r.layers.find(x => x.source === source);
     if (!l) return;
@@ -668,7 +766,7 @@ function setEvery(source: SourceId, every: Every | undefined): void {
 }
 
 /** This sound has fallen asleep in the running session (R47). */
-function asleep(source: SourceId): boolean {
+function asleep(source: SoundId): boolean {
   const p = session.active ? session.status?.sleep ?? 0 : 0;
   return p > 0 && sleepGain(source, p, keeperOf(mixOf(current()))) < 0.02;
 }
@@ -677,7 +775,7 @@ function mixerHtml(): string {
   const r = current();
   const dirty = col.dirty(currentId);
   const track = (l: Recipe['layers'][number]) => {
-    const name = sourceName(l.source);
+    const name = escape(sourceName(l.source));
     return `<div class="track glass ${l.on ? '' : 'off'}">
       <div class="head">
        <button class="toggle" data-act="toggle" data-src="${l.source}" aria-pressed="${l.on}" aria-label="${t(l.on ? 'mixer.on' : 'mixer.offLabel', { name })}">${icon(l.on ? 'check' : 'plus')}</button>
@@ -712,19 +810,24 @@ function mixerHtml(): string {
 
 function libraryHtml(): string {
   const r = current();
-  const cats: (Category | 'all')[] = ['all', ...CATEGORIES];
-  const list = SOURCE_IDS.filter(id => category === 'all' || SOURCES[id].categories.includes(category));
+  const cats = ['all', 'own', ...CATEGORIES] as const, mine = sounds.list();
+  const list = category === 'own' ? [] : SOURCE_IDS.filter(id => category === 'all' || SOURCES[id].categories.includes(category as Category));
+  const sound = (id: SoundId) => {
+    const on = r.layers.some(l => l.source === id), name = escape(sourceName(id));
+    return `<button class="soundtile ${on ? 'chosen' : ''}" data-act="lib" data-src="${id}" style="--c:${sourceTint(id)}" aria-pressed="${on}" aria-label="${name}: ${on ? t('library.added') : t('library.add')}">
+        <span class="mark">${icon(on ? 'check' : 'plus')}</span><span class="orb">${sourceIcon(id)}</span><b>${name}</b><span class="mini">${sourceNote(id)}</span>${isOwn(id) ? '' : tasteMark(settings.sounds, id)}</button>`;
+  };
+  const own = mine.map(o => `<div class="ownwrap">${sound(o.id)}<button class="icon own-more" data-act="ownMore" data-src="${o.id}" aria-label="${t('own.more')}: ${escape(o.name)}">${icon('more')}</button></div>`).join('');
+  const add = `<button class="soundtile add" data-act="ownNew" style="--c:#8cdbd3"><span class="orb">${icon('plus')}</span><b>${t('own.add')}</b><span class="mini">${t('own.addNote')}</span></button>`;
+  const tiles = category === 'own' ? add + own : list.map(sound).join('') + (category === 'all' ? own + add : '');
   return `<div class="scroll" role="tablist">${cats.map(c => `<button class="chip ${c === category ? 'on' : ''}" role="tab" aria-selected="${c === category}" data-act="cat" data-cat="${c}">${t(('cat.' + c) as MessageKey)}</button>`).join('')}</div>
     <div class="libhead"><p class="mini">${t('library.count', { n: r.layers.length })}</p>
      ${backTo === 'mixer' ? `<button class="chip back" data-act="go" data-to="mixer">${icon('back')} ${t('dock.mixer')}</button>` : ''}</div>
-    <div class="soundgrid">${list.map(id => {
-      const on = r.layers.some(l => l.source === id);
-      return `<button class="soundtile ${on ? 'chosen' : ''}" data-act="lib" data-src="${id}" style="--c:${sourceTint(id)}" aria-pressed="${on}" aria-label="${sourceName(id)}: ${on ? t('library.added') : t('library.add')}">
-        <span class="mark">${icon(on ? 'check' : 'plus')}</span><span class="orb">${sourceIcon(id)}</span><b>${sourceName(id)}</b><span class="mini">${sourceNote(id)}</span>${tasteMark(settings.sounds, id)}</button>`;
-    }).join('')}</div>
-    <p class="mini center">${t('library.hold')}</p>
-    <details class="origin mini"><summary>${t('library.origin')}</summary><p>${t('library.origin.forest')}</p><p>${t('library.origin.birds')}</p><p>${t('library.origin.owl')}</p><p>${t('library.origin.fan')}</p><p>${t('library.origin.synth')}</p></details>`;
+    <div class="soundgrid">${tiles}</div>
+    ${category === 'own' ? `<p class="mini center">${mine.length ? t('own.store', { size: mb(sounds.bytes) }) : t('own.storeNone')}</p>` : libraryFoot()}`;
 }
+const libraryFoot = () => `<p class="mini center">${t('library.hold')}</p>
+    <details class="origin mini"><summary>${t('library.origin')}</summary><p>${t('library.origin.forest')}</p><p>${t('library.origin.birds')}</p><p>${t('library.origin.owl')}</p><p>${t('library.origin.fan')}</p><p>${t('library.origin.synth')}</p></details>`;
 
 function curveIcon(type: (typeof FADE_TYPES)[number]): string {
   let d = '';
@@ -1018,8 +1121,8 @@ function sheet(title: string, body: string, bind: (s: HTMLElement) => void): voi
 }
 function closeSheet(): void { document.querySelector('.sheet')?.remove(); }
 
-function askName(title: string, initial: string, done: (name: string) => void): void {
-  sheet(title, `<label class="stack">${t('save.name')}<input id="nameInput" maxlength="80" value="${escape(initial)}"></label>
+function askName(title: string, initial: string, done: (name: string) => void, max = 80): void {
+  sheet(title, `<label class="stack">${t('save.name')}<input id="nameInput" maxlength="${max}" value="${escape(initial)}"></label>
     <div class="row"><button data-close>${t('save.cancel')}</button><button class="mint" id="nameOk">${t('save.ok')}</button></div>`, s => {
     const input = s.querySelector<HTMLInputElement>('#nameInput')!;
     const ok = () => { const v = input.value.trim(); if (!v) return; closeSheet(); done(v); };
@@ -1055,7 +1158,7 @@ function moreSheet(id: string): void {
 
 // ---------- events (delegated) ----------
 root.addEventListener('click', e => {
-  if (col && (map.click(e.target as Element) || atmosphere.click(e.target as Element))) return;
+  if (col && (ownScreen.click(e.target as Element) || map.click(e.target as Element) || atmosphere.click(e.target as Element))) return;
   const el = (e.target as Element).closest<HTMLElement>('[data-act]');
   if (!el || (el as HTMLButtonElement).disabled || !col) return;
   const d = el.dataset;
@@ -1078,10 +1181,12 @@ root.addEventListener('click', e => {
     case 'extend': session.extend(); break;
     case 'prev': switchTo(neighbour(-1)); break;
     case 'next': switchTo(neighbour(1)); break;
-    case 'toggle': toggleLayer(d.src as SourceId); render(); break;
-    case 'remove': removeLayer(d.src as SourceId); render(); break;
-    case 'lib': libraryTap(d.src as SourceId); render(); break;
-    case 'cat': category = d.cat as Category | 'all'; render(); break;
+    case 'toggle': toggleLayer(d.src as SoundId); render(); break;
+    case 'remove': removeLayer(d.src as SoundId); render(); break;
+    case 'lib': libraryTap(d.src as SoundId); render(); break;
+    case 'cat': category = d.cat as typeof category; render(); break;
+    case 'ownNew': newSound(); break;
+    case 'ownMore': ownSheet(d.src as OwnId); break;
     case 'undo': if (col.undo(currentId)) apply(); render(); break;
     case 'redo': if (col.redo(currentId)) apply(); render(); break;
     case 'save': col.save(currentId); journal.add('save', { id: currentId }); notice(t('notice.saved')); render(); break;
@@ -1142,7 +1247,7 @@ root.addEventListener('click', e => {
       void col.flush().then(() => location.reload());
       break;
     case 'addShared': addSheet(); break;
-    case 'backupSave': void saveBackup(); break;
+    case 'backupSave': backupSheet(); break;
     case 'backupOpen': if (session.active) notice(t('notice.finishFirst'), 'warn'); else openBackup(); break;
     case 'share': void shareJournal(); break;
     case 'download': downloadJournal(); break;
@@ -1205,7 +1310,7 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const
 for (const type of ['pointerup', 'pointercancel'] as const) addEventListener(type, () => { dragging = false; });
 root.addEventListener('keydown', e => {
   const el = e.target as HTMLElement;
-  if (e.key === 'Escape' && isPanel(screen)) { go('player'); return; }
+  if (e.key === 'Escape' && isPanel(screen)) { if (screen === 'own') ownScreen.back(); else go('player'); return; }
   map.key(e);
   if (el.id === 'compare' && (e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); startCompare(); }
   if (el.matches('input[data-level],#mapSpeed') && !e.repeat && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) { keyHeld = true; strokeMarked = false; }
@@ -1219,7 +1324,7 @@ let hold: { timer: ReturnType<typeof setTimeout>; x: number; y: number } | null 
 let held = false;
 const dropHold = () => { if (hold) clearTimeout(hold.timer); hold = null; };
 const libraryTile = (e: Event) => (e.target as Element).closest<HTMLElement>('.soundtile[data-act="lib"]');
-function openHeld(source: SourceId): void {
+function openHeld(source: SoundId): void {
   dropHold();
   held = true;
   buzz();
@@ -1229,7 +1334,7 @@ root.addEventListener('pointerdown', e => {
   dropHold();
   held = false;
   const tile = libraryTile(e);
-  if (tile && e.button === 0) hold = { x: e.clientX, y: e.clientY, timer: setTimeout(() => openHeld(tile.dataset.src as SourceId), HOLD_MS) };
+  if (tile && e.button === 0) hold = { x: e.clientX, y: e.clientY, timer: setTimeout(() => openHeld(tile.dataset.src as SoundId), HOLD_MS) };
 });
 root.addEventListener('pointermove', e => { if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) dropHold(); });
 for (const type of ['pointerup', 'pointercancel'] as const) addEventListener(type, dropHold);
@@ -1239,7 +1344,7 @@ root.addEventListener('contextmenu', e => {
   if ((e.target as Element).closest('#compare')) e.preventDefault();
   // A right click, the menu key, or a long press where it comes as this event.
   const tile = libraryTile(e);
-  if (tile) { e.preventDefault(); if (!held) { openHeld(tile.dataset.src as SourceId); held = false; } }
+  if (tile) { e.preventDefault(); if (!held) { openHeld(tile.dataset.src as SoundId); held = false; } }
 });
 
 root.addEventListener('input', e => {
@@ -1269,7 +1374,7 @@ root.addEventListener('input', e => {
     map.speed();
     return;
   }
-  const src = el.dataset.level as SourceId | undefined;
+  const src = el.dataset.level as SoundId | undefined;
   if (!src) return;
   const v = el.valueAsNumber;
   // iOS may cancel the pointer while the slider still moves.
@@ -1304,8 +1409,8 @@ function lastBackup(): string {
 }
 
 /** Null: the user closed the share menu. Must be called straight from a tap. */
-async function giveFile(backup: Backup, name: string): Promise<'share' | 'download' | null> {
-  const file = new File([JSON.stringify(backup)], name + '.trelax', { type: 'application/octet-stream' });
+async function giveFile(parts: BlobPart[], name: string): Promise<'share' | 'download' | null> {
+  const file = new File(parts, name + '.trelax', { type: 'application/octet-stream' });
   try {
     // The iPhone offers «Save to Files» here; where files cannot be shared, a download.
     if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }); return 'share'; }
@@ -1317,15 +1422,48 @@ async function giveFile(backup: Backup, name: string): Promise<'share' | 'downlo
   return 'download';
 }
 
-async function saveBackup(): Promise<void> {
+/** Own sounds go into the file only with a consent of its own (R26). */
+function backupSheet(): void {
+  const mine = sounds.list();
+  if (!mine.length) { void saveBackup(); return; }
+  sheet(t('backup.save'), `<label class="option pickrow"><input type="checkbox" id="withOwn"><span>${t('own.backup', { n: mine.length, size: mb(sounds.bytes) })}<small>${t('own.backupNote')}</small></span></label>
+    <p class="mini" id="backupWait" role="status" hidden></p><button class="wide mint" id="backupOk">${t('backup.save')}</button>`, s => {
+    const box = s.querySelector<HTMLInputElement>('#withOwn')!, ok = s.querySelector<HTMLButtonElement>('#backupOk')!, wait = s.querySelector<HTMLElement>('#backupWait')!;
+    let read: { sound: OwnSound; pcm: Int16Array<ArrayBuffer> }[] = [];
+    // Read before the button works: iOS opens its share menu only straight from a tap.
+    box.onchange = async () => {
+      read = [];
+      wait.hidden = !box.checked;
+      if (!box.checked) { ok.disabled = false; return; }
+      ok.disabled = true;
+      wait.textContent = t('own.backupWait');
+      try {
+        const all: typeof read = [];
+        for (const sound of mine) { const pcm = await sounds.pcm(sound.id); if (pcm?.byteLength !== sound.bytes) throw new Error('sound missing: ' + sound.id); all.push({ sound, pcm }); }
+        if (!box.checked) return;
+        read = all;
+        wait.hidden = true;
+      } catch (error) {
+        journal.add('backup-sounds-fail', { message: String(error) });
+        box.checked = false;
+        wait.textContent = t('own.backupFail');
+      }
+      ok.disabled = false;
+    };
+    ok.onclick = () => { void saveBackup(read).then(done => { if (done) closeSheet(); }); };
+  });
+}
+
+async function saveBackup(own: { sound: OwnSound; pcm: Int16Array<ArrayBuffer> }[] = []): Promise<boolean> {
   const now = new Date(), two = (n: number) => String(n).padStart(2, '0');
-  const backup = makeBackup(col, settings, BUILD, now.getTime());
-  const how = await giveFile(backup, `tapalog-relax-${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`);
-  if (!how) return;
-  journal.add('backup-save', { how, compositions: backup.compositions.length });
+  const backup = makeBackup(col, settings, BUILD, now.getTime(), own.map(o => o.sound));
+  const how = await giveFile(backupParts(backup, own.map(o => o.pcm)), `tapalog-relax-${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`);
+  if (!how) return false;
+  journal.add('backup-save', { how, compositions: backup.compositions.length, sounds: own.length });
   col.putMeta(BACKUP_META, { at: now.getTime() });
   notice(t('backup.saved'));
   render();
+  return true;
 }
 
 function openBackup(): void {
@@ -1342,40 +1480,50 @@ function openBackup(): void {
 }
 
 async function readFile(file: File): Promise<void> {
-  // A film picked by mistake is not read into memory.
-  const read = file.size > BACKUP_MAX_BYTES ? { ok: false as const, why: 'foreign' as const } : readBackup(await file.text().catch(() => ''));
-  journal.add('backup-read', read.ok ? { compositions: read.backup.compositions.length, skipped: read.skipped, unknown: read.unknown, version: read.backup.version } : { why: read.why, bytes: file.size });
+  // A film picked by mistake is not read into memory: only as much as our first part can be.
+  const head = backupHead(new Uint8Array(await file.slice(0, BACKUP_MAX_BYTES).arrayBuffer().catch(() => new ArrayBuffer(0))));
+  const read = readBackup(head.text, file.size - head.end);
+  journal.add('backup-read', read.ok ? { compositions: read.backup.compositions.length, skipped: read.skipped, unknown: read.unknown, version: read.backup.version, sounds: read.backup.sounds?.length ?? 0 } : { why: read.why, bytes: file.size });
   if (!read.ok) { notice(t(`backup.${read.why}`), 'warn'); return; }
   const plan = planRestore(read.backup, col, { scene: sceneName, copy: name => t('backup.name', { name }) }, () => col.newId());
-  restoreSheet(read.backup, plan, [read.skipped ? t('backup.skipped', { n: read.skipped }) : '', read.unknown ? t('backup.unknown', { n: read.unknown }) : '']);
+  const absent = absentSounds(read.backup, id => sounds.has(id)).length;
+  restoreSheet({ backup: read.backup, file, end: head.end }, plan, [absent ? t('own.absent', { n: absent }) : '', read.skipped ? t('backup.skipped', { n: read.skipped }) : '', read.unknown ? t('backup.unknown', { n: read.unknown }) : '']);
 }
 
-function restoreSheet(backup: Backup, plan: PlanItem[], warnings: string[]): void {
+/** A checked file; its sounds are read only when they are wanted. */
+interface OpenBackup { backup: Backup; file: File; end: number }
+
+function restoreSheet(open: OpenBackup, plan: PlanItem[], warnings: string[]): void {
+  const { backup } = open, all = backup.sounds ?? [], fresher = all.filter(o => !sounds.has(o.id));
   const hasSettings = Object.keys(backup.settings).length > 0;
   // A fresh app takes the settings too; one in use keeps its own unless asked.
   const fresh = !col.list().some(c => !c.builtin || col.dirty(c.id));
   const row = (id: string, name: string, note: string, on: boolean, off = false) => `<label class="option pickrow"><input type="checkbox" ${id} ${on ? 'checked' : ''} ${off ? 'disabled' : ''}><span>${escape(name)}<small>${escape(note)}</small></span></label>`;
   sheet(t('backup.ask'), `<p class="mini">${backup.created ? t('backup.from', { d: day(backup.created, true) }) : ''} ${plan.length ? '' : t('backup.empty')}</p>
-    <div class="picklist">${hasSettings ? row('id="withSettings"', t('backup.settings'), t('backup.settingsNote'), fresh) : ''}${plan.map((p, i) => row(`data-i="${i}"`, p.item.builtin ? sceneName(p.item.builtin) : p.item.name!, t(`backup.${p.kind}`), p.kind !== 'same', p.kind === 'same')).join('')}</div>
+    <div class="picklist">${hasSettings ? row('id="withSettings"', t('backup.settings'), t('backup.settingsNote'), fresh) : ''}${all.length ? row('id="withSounds"', t('own.restore', { n: all.length, size: mb(all.reduce((n, o) => n + o.bytes, 0)) }), t(fresher.length ? 'own.restoreNote' : 'own.restoreHere'), fresher.length > 0, !fresher.length) : ''}${plan.map((p, i) => row(`data-i="${i}"`, p.item.builtin ? sceneName(p.item.builtin) : p.item.name!, t(`backup.${p.kind}`), p.kind !== 'same', p.kind === 'same')).join('')}</div>
     ${warnings.filter(Boolean).map(w => `<p class="mini warnline">${escape(w)}</p>`).join('')}
     <div class="row"><button data-close>${t('save.cancel')}</button><button class="mint" id="restoreOk">${t('backup.ok')}</button></div>`, s => {
-    const ok = s.querySelector<HTMLButtonElement>('#restoreOk')!, withSettings = s.querySelector<HTMLInputElement>('#withSettings');
+    const ok = s.querySelector<HTMLButtonElement>('#restoreOk')!, withSettings = s.querySelector<HTMLInputElement>('#withSettings'), withSounds = s.querySelector<HTMLInputElement>('#withSounds');
     const picked = () => plan.filter((p, i) => p.kind !== 'same' && s.querySelector<HTMLInputElement>(`[data-i="${i}"]`)!.checked);
-    const check = () => { ok.disabled = !picked().length && !withSettings?.checked; };
+    const check = () => { ok.disabled = !picked().length && !withSettings?.checked && !(withSounds?.checked && fresher.length); };
     s.addEventListener('change', check);
     check();
-    ok.onclick = () => { ok.disabled = true; void restore(backup, plan, picked(), !!withSettings?.checked); };
+    ok.onclick = () => { ok.disabled = true; void restore(open, plan, picked(), !!withSettings?.checked, withSounds?.checked ? fresher.map(o => o.id) : []); };
   });
 }
 
-async function restore(backup: Backup, plan: PlanItem[], picked: PlanItem[], withSettings: boolean): Promise<void> {
+async function restore({ backup, file, end }: OpenBackup, plan: PlanItem[], picked: PlanItem[], withSettings: boolean, own: OwnId[]): Promise<void> {
   // Neither the volume nor a scene may change by itself while it sounds; a new
   // composition next to the others is no harm.
   if (session.active && (withSettings || picked.some(p => p.kind === 'new' && p.item.builtin))) { closeSheet(); notice(t('notice.finishFirst'), 'warn'); return; }
   const items = chosen(picked), added = new Set(items.map(i => i.composition.id));
   const next = withSettings ? mergeSettings(settings, backup, plan, id => added.has(id) || col.has(id)) : settings;
-  try { await col.restore(items, withSettings ? { [SETTINGS_META]: next } : {}); }
-  catch (error) {
+  // Sounds first: a composition never waits for one that failed. If the rest fails, they go again.
+  try {
+    await sounds.put(await backupSounds(file, end, backup, new Set(own)));
+    await col.restore(items, withSettings ? { [SETTINGS_META]: next } : {});
+  } catch (error) {
+    await sounds.remove(own).catch(() => {});
     journal.add('backup-restore-fail', { message: String(error) });
     closeSheet();
     notice(t('backup.fail'), 'warn', undefined, true);
@@ -1383,7 +1531,7 @@ async function restore(backup: Backup, plan: PlanItem[], picked: PlanItem[], wit
   }
   settings = next;
   if (withSettings) setLang(settings.language === 'auto' ? detectLang(navigator.languages?.length ? navigator.languages : [navigator.language]) : settings.language);
-  journal.add('backup-restore', { added: items.length, settings: withSettings });
+  journal.add('backup-restore', { added: items.length, settings: withSettings, sounds: own.length });
   closeSheet();
   notice(t('backup.done', { n: items.length }));
   render();
@@ -1392,9 +1540,9 @@ async function restore(backup: Backup, plan: PlanItem[], picked: PlanItem[], wit
 // ---------- sharing (R17) ----------
 function shareSheet(id: string): void {
   // What is heard now, with unsaved changes. The sound goes on.
-  const shared: Shared = { name: nameOf(id), recipe: cloneRecipe(col.working(id)) }, link = shareLink(shared, location.href);
-  journal.add('share-open', { length: link.length, layers: shared.recipe.layers.length });
-  sheet(shared.name, `<div class="qr" role="img" aria-label="QR"></div><p class="mini center" id="qrNote">${t('share.scan')}</p>
+  const shared: Shared = { name: nameOf(id), recipe: withoutOwn(col.working(id)) }, own = ownLayers(col.working(id)).length, link = shareLink(shared, location.href);
+  journal.add('share-open', { length: link.length, layers: shared.recipe.layers.length, own });
+  sheet(shared.name, `${own ? `<p class="mini warnline" id="shareOwn">${t('own.share', { n: own })}</p>` : ''}<div class="qr" role="img" aria-label="QR"></div><p class="mini center" id="qrNote">${t('share.scan')}</p>
     <button class="wide mint" id="shareSend">${icon('share')} ${t('share.send')}</button>
     <div class="row"><button id="shareCopy">${t('share.copy')}</button><button id="shareFile">${t('share.file')}</button></div>
     <p class="mini">${t('share.note')}</p>`, s => {
@@ -1412,7 +1560,7 @@ function shareSheet(id: string): void {
     s.querySelector<HTMLButtonElement>('#shareFile')!.onclick = () => {
       const c = col.get(id)!, file = shareFile(shared, c.builtin ? col.newId() : id, BUILD);
       // Letters of any language stay; what file systems refuse goes.
-      void giveFile(file, shared.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).replace(/^\.+/, '') || 'tapalog-relax').then(how => { if (how) { journal.add('share-sent', { how: 'file' }); closeSheet(); } });
+      void giveFile(backupParts(file), shared.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).replace(/^\.+/, '') || 'tapalog-relax').then(how => { if (how) { journal.add('share-sent', { how: 'file' }); closeSheet(); } });
     };
   });
 }

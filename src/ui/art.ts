@@ -1,6 +1,7 @@
 // Icons of the interface and the sounds, drawn on a 24 × 24 grid.
 
-import type { SourceId } from '../audio/sources.ts';
+import { isOwn, type SoundId, type SourceId } from '../audio/sources.ts';
+import { ownSound } from '../model/own.ts';
 
 const ICONS: Record<string, string> = {
   forest: 'M12 2L6 10H9L4 17H20L15 10H18ZM12 17V22',
@@ -15,6 +16,12 @@ const ICONS: Record<string, string> = {
   birds: 'M3 13Q8 13 10 9Q12 5 16 6Q18 6.5 18.5 8L21 9L18.5 10Q18 17 11 18Q7 18.5 3 13ZM11 18V21M14 17.3V21M15.5 8.5h.01',
   owl: 'M6 4L9 6H15L18 4V14Q18 21 12 21Q6 21 6 14ZM9.5 8.5a1.7 1.7 0 1 0 0 3.4a1.7 1.7 0 1 0 0-3.4M14.5 8.5a1.7 1.7 0 1 0 0 3.4a1.7 1.7 0 1 0 0-3.4M12 12V14',
   thunder: 'M7 15H6A4 4 0 0 1 6.5 7A5.5 5.5 0 0 1 17 7.5A3.8 3.8 0 0 1 18 15H17M13 11L10 16H14L11 21',
+  // Own sounds (R14).
+  mic: 'M12 3.5a3 3 0 0 1 3 3V11a3 3 0 0 1-6 0V6.5a3 3 0 0 1 3-3M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6',
+  file: 'M6 3h8l4 4v14H6ZM14 3v4h4M9.5 16.5v-5l5-1v5M9.5 16.5a1.5 1.5 0 1 1-1.5-1.5M14.5 15.5a1.5 1.5 0 1 1-1.5-1.5',
+  home: 'M4 11 12 4l8 7M6 9.5V20h12V9.5M10 20v-6h4v6', leaf: 'M5 19C5 9 11 4 20 4C20 14 15 19 8 18M5 21C7 15 10 12 14 9.5',
+  drop: 'M12 3.5C8 9 6 12 6 15a6 6 0 0 0 12 0C18 12 16 9 12 3.5Z', heart: 'M12 20S4 15 4 9a4 4 0 0 1 8-1.5A4 4 0 0 1 20 9C20 15 12 20 12 20Z',
+  train: 'M7 4h10a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM5 11h14M8.5 14h.01M15.5 14h.01M8 17l-2 4M16 17l2 4',
   play: 'M7 4L20 12 7 20Z', pause: 'M8 5V19M16 5V19', plus: 'M12 4V20M4 12H20', check: 'M4 12L9 17 20 6',
   x: 'M6 6L18 18M18 6L6 18', back: 'M15 5L8 12L15 19', down: 'M5 9L12 16 19 9', next: 'M9 5L16 12 9 19',
   mix: 'M5 3V9M5 14V21M12 3V14M12 19V21M19 3V6M19 11V21M2 10H8M9 15H15M16 7H22',
@@ -43,8 +50,8 @@ export function icon(name: string, filled = false): string {
   return `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${ICONS[name] ?? ''}"${filled ? ' fill="currentColor"' : ''}/></svg>`;
 }
 
-export const sourceIcon = (id: SourceId) => icon(ICONS[id] ? id : 'noise');
+export const sourceIcon = (id: SoundId) => icon(isOwn(id) ? ownSound(id)?.art ?? 'mic' : ICONS[id] ? id : 'noise');
 
 /** Icon tint: every noise wears its own colour (R52). */
 const TINTS: Partial<Record<SourceId, string>> = { fire: '#ffb27a', fan: '#b9c8f2', white: '#e6eef3', pink: '#f2a9c6', brown: '#d2a27a', green: '#8fdcaa', birds: '#f0d58a', owl: '#cdb7e8', thunder: '#a9b9d6' };
-export const sourceTint = (id: SourceId) => TINTS[id] ?? '#8cdbd3';
+export const sourceTint = (id: SoundId) => (isOwn(id) ? '#ffc7a0' : TINTS[id] ?? '#8cdbd3');

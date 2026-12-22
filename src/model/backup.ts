@@ -2,16 +2,22 @@
 // unsaved changes and settings in one JSON file. Reading never touches the
 // collection: the file is checked, compared with what is here, shown to the
 // user, and only then written in one transaction (Collection.restore).
+//
+// Own sounds are added only when the user asks for it (R26). The JSON then is
+// the first line of the file, and the sounds follow as they are, one after
+// another: a phone never has to hold all of them as text.
 
-import { isSourceId } from '../audio/sources.ts';
+import { isOwn, isOwnId, isSoundId, type OwnId } from '../audio/sources.ts';
 import { builtinId, type Collection, type Restored } from './collection.ts';
 import { cleanRecipe, cloneRecipe, isSceneId, sameRecipe, type Recipe, type SceneId } from './recipe.ts';
+import { cleanOwn, type OwnEntry, type OwnSound } from './own.ts';
 import { sceneRecipe } from './scenes.ts';
 import { cleanSettings, type AppSettings } from './settings.ts';
 
 export const BACKUP_APP = 'tapalog-relax';
 /** Raised only when an older app could not read the file rightly. */
 export const BACKUP_VERSION = 1;
+/** Of the JSON part. */
 export const BACKUP_MAX_BYTES = 8 * 1024 * 1024;
 const MAX_ITEMS = 5000;
 
@@ -38,11 +44,13 @@ export interface Backup {
   build: string;
   compositions: BackupItem[];
   settings: Carried;
+  /** Own sounds in the file, in the order they follow the first line. */
+  sounds?: OwnSound[];
 }
 
 const untouched = (scene: SceneId, recipe: Recipe, draft?: Recipe) => !draft && sameRecipe(recipe, sceneRecipe(scene));
 
-export function makeBackup(col: Collection, settings: AppSettings, build: string, now = Date.now()): Backup {
+export function makeBackup(col: Collection, settings: AppSettings, build: string, now = Date.now(), sounds: readonly OwnSound[] = []): Backup {
   const compositions: BackupItem[] = [];
   for (const c of col.list()) {
     const draft = col.dirty(c.id) ? cloneRecipe(col.working(c.id)) : undefined;
@@ -50,7 +58,37 @@ export function makeBackup(col: Collection, settings: AppSettings, build: string
     compositions.push({ id: c.id, ...(c.builtin ? { builtin: c.builtin } : { name: c.name ?? '…' }), recipe: cloneRecipe(c.recipe), ...(draft ? { draft } : {}), created: c.created, updated: c.updated });
   }
   const carried = JSON.parse(JSON.stringify(Object.fromEntries(CARRIED.map(k => [k, settings[k]])))) as Carried;
-  return { app: BACKUP_APP, version: BACKUP_VERSION, created: now, build, compositions, settings: carried };
+  return { app: BACKUP_APP, version: BACKUP_VERSION, created: now, build, compositions, settings: carried, ...(sounds.length ? { sounds: sounds.map(s => ({ ...s })) } : {}) };
+}
+
+/** What the file is made of. pcm: of backup.sounds, in the same order. */
+export const backupParts = (backup: Backup, pcm: readonly Int16Array<ArrayBuffer>[] = []): BlobPart[] => (backup.sounds?.length ? [JSON.stringify(backup) + '\n', ...pcm] : [JSON.stringify(backup)]);
+
+/** The JSON part of a file from its first bytes; end: where the sounds begin. */
+export function backupHead(bytes: Uint8Array): { text: string; end: number } {
+  const read = (b: Uint8Array) => new TextDecoder().decode(b), line = bytes.indexOf(10);
+  if (line >= 0) {
+    const text = read(bytes.subarray(0, line));
+    try { JSON.parse(text); return { text, end: line + 1 }; } catch { /* a file laid out over several lines */ }
+  }
+  return { text: read(bytes), end: bytes.length };
+}
+
+/** Reads the chosen sounds of the file. */
+export async function backupSounds(file: Blob, end: number, backup: Backup, wanted: ReadonlySet<OwnId>): Promise<OwnEntry[]> {
+  const out: OwnEntry[] = [];
+  let at = end;
+  for (const sound of backup.sounds ?? []) {
+    if (wanted.has(sound.id)) out.push({ sound, pcm: new Int16Array(await file.slice(at, at + sound.bytes).arrayBuffer()) });
+    at += sound.bytes;
+  }
+  return out;
+}
+
+/** Own sounds the compositions ask for that are neither in the file nor here. */
+export function absentSounds(backup: Backup, here: (id: OwnId) => boolean): OwnId[] {
+  const asked = new Set(backup.compositions.flatMap(c => [c.recipe, c.draft]).flatMap(r => r?.layers.map(l => l.source) ?? []).filter(isOwn));
+  return [...asked].filter(id => !here(id) && !backup.sounds?.some(s => s.id === id));
 }
 
 export type BackupProblem = 'damaged' | 'foreign' | 'newer';
@@ -61,10 +99,11 @@ export type ReadBackup =
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 const time = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x > 0 ? x : 0);
-const strangers = (r: unknown) => (isObject(r) && Array.isArray(r.layers) ? r.layers.filter(l => !isObject(l) || !isSourceId(l.source)).length : 0);
+const strangers = (r: unknown) => (isObject(r) && Array.isArray(r.layers) ? r.layers.filter(l => !isObject(l) || !isSoundId(l.source)).length : 0);
 const isRecipe = (r: unknown) => isObject(r) && isSceneId(r.scene) && Array.isArray(r.layers);
 
-export function readBackup(text: string): ReadBackup {
+/** extra: bytes in the file after the JSON part. */
+export function readBackup(text: string, extra = 0): ReadBackup {
   if (text.length > BACKUP_MAX_BYTES) return { ok: false, why: 'foreign' };
   let x: unknown;
   try { x = JSON.parse(text.replace(/^\uFEFF/, '')); } catch { return { ok: false, why: text.includes('"' + BACKUP_APP + '"') ? 'damaged' : 'foreign' }; }
@@ -85,13 +124,21 @@ export function readBackup(text: string): ReadBackup {
     unknown += Math.max(strangers(raw.recipe), strangers(raw.draft));
     compositions.push({ id: raw.id, ...(builtin ? { builtin } : { name: (typeof raw.name === 'string' && raw.name.trim().slice(0, 80)) || '…' }), recipe, ...(draft && !sameRecipe(draft, recipe) ? { draft } : {}), created: time(raw.created), updated: time(raw.updated) });
   }
+  // A sound cut short would play noise or nothing: such a file is refused whole.
+  const sounds: OwnSound[] = [];
+  for (const raw of Array.isArray(x.sounds) ? x.sounds as unknown[] : []) {
+    const s = isObject(raw) && isOwnId(raw.id) && !sounds.some(o => o.id === raw.id) ? cleanOwn(raw.id, raw) : null;
+    if (!s) return { ok: false, why: 'damaged' };
+    sounds.push(s);
+  }
+  if (sounds.reduce((n, s) => n + s.bytes, 0) !== extra) return { ok: false, why: 'damaged' };
   // Only what the file really has, each value checked.
   const settings: Carried = {};
   if (isObject(x.settings)) {
     const clean = cleanSettings(x.settings);
     for (const k of CARRIED) if (x.settings[k] !== undefined) Object.assign(settings, { [k]: clean[k] });
   }
-  return { ok: true, skipped, unknown, backup: { app: BACKUP_APP, version: x.version, created: time(x.created), build: typeof x.build === 'string' ? x.build.slice(0, 80) : '', compositions, settings } };
+  return { ok: true, skipped, unknown, backup: { app: BACKUP_APP, version: x.version, created: time(x.created), build: typeof x.build === 'string' ? x.build.slice(0, 80) : '', compositions, settings, ...(sounds.length ? { sounds } : {}) } };
 }
 
 /** new: comes as it is; copy: here it is different, a copy is added; same: already here. */

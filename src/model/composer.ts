@@ -2,7 +2,7 @@
 // Pure: the same random sequence gives the same recipe (T14).
 import { isEpisodic } from '../audio/episodes.ts';
 import { defaultPlace } from '../audio/space.ts';
-import { isSourceId, type SourceId } from '../audio/sources.ts';
+import { isSourceId, type SoundId, type SourceId } from '../audio/sources.ts';
 import { cleanRecipe, defaultTimer, type Layer, type Recipe, type SceneId } from './recipe.ts';
 
 export const KINDS = ['calm', 'cozy', 'alive', 'any'] as const;
@@ -19,7 +19,7 @@ export function cleanPreferences(x: unknown): Preferences {
   return { favourite: list(p.favourite).filter(id => !excluded.includes(id)), excluded };
 }
 export type Taste = 'favourite' | 'excluded' | null;
-export const tasteOf = (p: Preferences, id: SourceId): Taste => p.excluded.includes(id) ? 'excluded' : p.favourite.includes(id) ? 'favourite' : null;
+export const tasteOf = (p: Preferences, id: SoundId): Taste => (p.excluded as readonly SoundId[]).includes(id) ? 'excluded' : (p.favourite as readonly SoundId[]).includes(id) ? 'favourite' : null;
 export function setTaste(p: Preferences, id: SourceId, taste: Taste): Preferences {
   const without = { favourite: p.favourite.filter(x => x !== id), excluded: p.excluded.filter(x => x !== id) };
   if (taste) without[taste].push(id);

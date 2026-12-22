@@ -38,7 +38,7 @@ class FakeEngine implements EnginePort {
 }
 
 function status(runId: number, t: number, state: CoreStatus['state'] = 'playing'): CoreStatus {
-  return { runId, state, t, end: 300, envelope: 1, peak: 0.5, limited: 0, rendered: 0, sleep: 0, phases: [] };
+  return { runId, state, t, end: 300, envelope: 1, peak: 0.5, limited: 0, rendered: 0, sleep: 0, phases: [], own: [] };
 }
 
 let store: MemoryStore, journal: Journal, engine: FakeEngine, settings: SessionInput;

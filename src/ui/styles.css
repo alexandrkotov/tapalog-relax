@@ -409,3 +409,39 @@ pre.log{margin:0;max-height:38svh;overflow:auto;font:11px/1.45 ui-monospace,Menl
 ul.beta{margin:8px 0 0;padding-left:18px;display:grid;gap:6px}
 output{color:#adc5d7}
 .line .tog{flex:none;margin-left:12px}
+
+/* Own sounds (R14): a dashed tile adds one; a panel to record, trim and name it. */
+.soundtile.add{border-style:dashed;border-color:#8cdbd399}
+.ownwrap{position:relative;display:grid}
+.ownwrap .own-more{position:absolute;right:0;bottom:0;color:#adc5d7}
+.ownwrap .soundtile{padding-bottom:26px}
+.ownwrap .soundtile .mini{min-height:0}
+.panel.own{height:88%}
+.panel.own .np{display:none}
+.phead{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;min-height:44px}
+.phead h2{margin:0;text-align:center;font:600 19px/1.2 Georgia,serif}
+.way{display:grid;grid-template-columns:52px minmax(0,1fr);gap:14px;align-items:center;text-align:left;padding:16px;border-radius:22px;background:#0a1a25b3}
+.way .orb{width:52px;height:52px;border-radius:50%;display:grid;place-items:center;background:#8cdbd326;color:#8cdbd3}
+.way b{display:block;font-size:17px}
+.rec{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:14px;padding:10px 0}
+.rec time{font:300 58px/1 -apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.rec .level{display:flex;align-items:center;gap:3px;height:84px;width:100%;overflow:hidden;justify-content:center}
+.rec .level i{flex:none;width:min(5px,1.3vw);border-radius:3px;background:#8cdbd3}
+.stopbtn{width:84px;height:84px;border-radius:50%;background:#ff6b5e;border:6px solid #ffffff30;display:grid;place-items:center;padding:0}
+.stopbtn i{width:28px;height:28px;border-radius:6px;background:#fff}
+.wave{position:relative;height:128px;margin:0 12px;touch-action:none}
+.cuts{position:absolute;inset:0;border-radius:18px;background:#0a1a25;border:1px solid #ffffff1c;overflow:hidden}
+.cuts canvas{position:absolute;inset:0;width:100%;height:100%}
+.cut{position:absolute;top:0;bottom:0;background:#03101ac4}
+#cutA{left:0}#cutB{right:0}
+.hand{position:absolute;top:0;bottom:0;width:44px;margin-left:-22px;padding:0;border:0;background:none;min-height:0;touch-action:none;cursor:ew-resize}
+.hand::before{content:'';position:absolute;left:20px;top:0;bottom:0;width:4px;border-radius:2px;background:#bcf4d6}
+.hand::after{content:'';position:absolute;left:12px;top:50%;width:20px;height:36px;margin-top:-18px;border-radius:10px;background:#bcf4d6}
+.playhead{position:absolute;top:0;bottom:0;width:2px;background:#ffd27a;pointer-events:none}
+#tLen{color:#eff7fa}
+.listen button[aria-pressed=true],.arts button[aria-pressed=true]{background:#bcf4d6;color:#123c30;border-color:#bcf4d6}
+.arts{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.arts button{padding:0;min-height:46px;display:grid;place-items:center;border-radius:14px;background:#0a1a2599}
+.uses{margin:0;padding-left:20px;max-height:26svh;overflow:auto;overflow-wrap:anywhere}
+/* Narrow phones: «Естественная» must fit a third of the row. */
+@media (max-width:400px){.seg.thirds [data-act="dynamics"]{padding-left:2px;padding-right:2px;font-size:min(14px,3.35vw)}}

@@ -2,7 +2,7 @@
 // much the picture moves. One choice for the whole app; nothing here changes
 // the sound, and nothing asks the network or the location.
 
-import type { SourceId } from '../audio/sources.ts';
+import type { SoundId } from '../audio/sources.ts';
 
 export const TIMES = ['morning', 'day', 'evening', 'night'] as const;
 export const SEASONS = ['spring', 'summer', 'autumn', 'winter'] as const;
@@ -51,13 +51,13 @@ export function seasonAt(d: Date, zone = Intl.DateTimeFormat().resolvedOptions()
 }
 
 /** R08: what the sounds of a mix look like. */
-export function fromSounds(on: readonly SourceId[]): Pick<Env, 'weather' | 'extras'> {
-  const has = (id: SourceId) => on.includes(id);
+export function fromSounds(on: readonly SoundId[]): Pick<Env, 'weather' | 'extras'> {
+  const has = (id: SoundId) => on.includes(id);
   return { weather: has('rain') ? 'rain' : has('thunder') ? 'clouds' : 'clear',
     extras: { storm: has('thunder'), wind: has('wind'), birds: has('birds') || has('forest'), fireflies: has('crickets'), fire: has('fire') } };
 }
 
-export function envOf(look: Look, on: readonly SourceId[], now: Date, zone?: string): Env {
+export function envOf(look: Look, on: readonly SoundId[], now: Date, zone?: string): Env {
   const time = look.time === 'auto' ? timeAt(now) : look.time, season = look.season === 'auto' ? seasonAt(now, zone) : look.season;
   return look.weather === 'sounds' ? { time, season, ...fromSounds(on) } : { time, season, weather: look.weather, extras: {} };
 }

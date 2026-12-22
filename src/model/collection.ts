@@ -3,6 +3,7 @@
 // draft when there is one. Undo history lives in memory, 20 steps per
 // composition, and survives switching between compositions.
 
+import type { SoundId } from '../audio/sources.ts';
 import { cleanRecipe, cloneRecipe, sameRecipe, SCENE_IDS, type Recipe, type SceneId } from './recipe.ts';
 import type { Composition, Draft, Repository } from './repository.ts';
 import { sceneRecipe } from './scenes.ts';
@@ -313,6 +314,36 @@ export class Collection {
     for (const { composition: c } of items) { this.items.set(c.id, c); this.history.delete(c.id); this.conflicts.delete(c.id); }
     for (const d of drafts) this.drafts.set(d.compositionId, d);
     Object.assign(this.meta, meta);
+    this.changed();
+  }
+
+  /** Compositions with this sound, as saved or as changed. */
+  using(source: SoundId): Composition[] {
+    const has = (r: Recipe) => r.layers.some(l => l.source === source);
+    return this.list().filter(c => has(c.recipe) || has(this.working(c.id)));
+  }
+
+  /** Takes a deleted sound out of every composition, in one write; undo cannot bring it back. */
+  async dropSource(source: SoundId): Promise<void> {
+    const less = (r: Recipe): Recipe => ({ ...cloneRecipe(r), layers: cloneRecipe(r).layers.filter(l => l.source !== source) });
+    await this.flush();
+    const items: Composition[] = [], drafts: Draft[] = [];
+    for (const c of this.using(source)) {
+      const next: Composition = { ...c, revision: c.revision + 1, recipe: less(c.recipe), updated: this.now() }, d = this.drafts.get(c.id);
+      items.push(next);
+      if (d) drafts.push({ ...d, baseRevision: this.conflicts.has(c.id) ? d.baseRevision : next.revision, recipe: less(d.recipe) });
+    }
+    if (items.length) {
+      const plain = JSON.parse(JSON.stringify({ items, drafts })) as { items: Composition[]; drafts: Draft[] };
+      const job = this.writes.then(() => this.repo.putAll(plain.items, plain.drafts, {}));
+      this.writes = job.catch(() => {});
+      await job;
+    }
+    for (const c of items) this.items.set(c.id, c);
+    for (const d of drafts) this.drafts.set(d.compositionId, d);
+    for (const h of this.history.values()) { h.past = h.past.map(less); h.future = h.future.map(less); }
+    // The sound was the only change: nothing is left to save.
+    for (const d of drafts) if (sameRecipe(d.recipe, this.original(d.compositionId))) this.setWorking(d.compositionId, d.recipe);
     this.changed();
   }
 

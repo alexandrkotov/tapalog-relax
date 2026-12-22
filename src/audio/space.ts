@@ -6,7 +6,7 @@
 // y grows backwards (down on the screen).
 
 import { smoothstep } from './nature.ts';
-import type { SourceId } from './sources.ts';
+import { isOwn, type SoundId } from './sources.ts';
 
 export type Point = readonly [number, number];
 export const ROUTES = ['circle', 'arc', 'pass', 'near', 'far'] as const;
@@ -39,20 +39,20 @@ export const PHASE = 0.12;
 
 /** How a sound moves by itself (R44); the others stay all around until moved. */
 type Own = 'pass' | 'flit' | 'perch' | 'roll';
-const OWN: Partial<Record<SourceId, { kind: Own; at: Point }>> = {
+const OWN: Partial<Record<SoundId, { kind: Own; at: Point }>> = {
   wind: { kind: 'pass', at: [0, -0.66] },
   birds: { kind: 'flit', at: [0.42, -0.52] },
   owl: { kind: 'perch', at: [0.32, 0.62] },
   thunder: { kind: 'roll', at: [-0.72, 0.42] },
 };
-export const movesItself = (id: SourceId): boolean => OWN[id] !== undefined;
+export const movesItself = (id: SoundId): boolean => OWN[id] !== undefined;
 /** Sounds with a way of their own were balanced by ear at its middle, not beside the listener. */
 const REACH = 1.65;
 
 const STILL: Place = { move: 'still', at: null, speed: SPEED };
-const AUTO = Object.fromEntries(Object.entries(OWN).map(([id, own]) => [id, { move: 'auto', at: own.at, speed: SPEED }])) as Partial<Record<SourceId, Place>>;
+const AUTO = Object.fromEntries(Object.entries(OWN).map(([id, own]) => [id, { move: 'auto', at: own!.at, speed: SPEED }])) as Partial<Record<SoundId, Place>>;
 /** Always the same object for a sound; never changed in place. */
-export const defaultPlace = (id: SourceId): Place => AUTO[id] ?? STILL;
+export const defaultPlace = (id: SoundId): Place => AUTO[id] ?? STILL;
 
 /** Pulled into the ring between lo and OUTER. */
 export function within(p: Point, lo = 0): Point {
@@ -64,7 +64,7 @@ export function within(p: Point, lo = 0): Point {
 
 type Kind = Route | Own | 'draw';
 /** What the path is like; null = no movement. */
-export function kindOf(id: SourceId, p: Place): Kind | null {
+export function kindOf(id: SoundId, p: Place): Kind | null {
   if (p.move === 'still') return null;
   if (p.move === 'auto') return OWN[id]?.kind ?? null;
   if (p.move === 'draw') return p.path ? 'draw' : null;
@@ -72,16 +72,16 @@ export function kindOf(id: SourceId, p: Place): Kind | null {
 }
 
 /** All around: the sound as it was made, without a side. */
-export const isAround = (id: SourceId, p: Place): boolean => p.at === null && kindOf(id, p) === null;
+export const isAround = (id: SoundId, p: Place): boolean => p.at === null && kindOf(id, p) === null;
 
 /** Round and round; the others go there and back. */
-export function isLoop(id: SourceId, p: Place): boolean {
+export function isLoop(id: SoundId, p: Place): boolean {
   const k = kindOf(id, p);
   return k === 'circle' || k === 'flit' || (k === 'draw' && p.loop === true);
 }
 
 /** Seconds for one round, or for there and back. */
-export function periodOf(id: SourceId, p: Place): number {
+export function periodOf(id: SoundId, p: Place): number {
   return Math.round(120 * Math.pow(0.125, p.speed / 100)) * (kindOf(id, p) === 'perch' ? 3 : 1);
 }
 
@@ -96,7 +96,7 @@ function ring(out: Out, x: number, y: number, lo: number): void {
 }
 
 /** Point of the path at u, 0…1, into out: nothing is allocated on the audio thread. */
-export function pathPoint(id: SourceId, p: Place, u: number, out: Out): void {
+export function pathPoint(id: SoundId, p: Place, u: number, out: Out): void {
   const a = p.at ?? NOWHERE, kind = kindOf(id, p);
   const r = Math.min(OUTER, Math.max(INNER + 0.08, Math.hypot(a[0], a[1]))), g = Math.atan2(a[1], a[0]);
   let q = r, w = g;
@@ -140,7 +140,7 @@ export function pathPoint(id: SourceId, p: Place, u: number, out: Out): void {
 }
 
 /** Phase 0…1 → where on the path. There and back turns softly; the owl sits, then changes its place. */
-export function along(id: SourceId, p: Place, phase: number): number {
+export function along(id: SoundId, p: Place, phase: number): number {
   if (isLoop(id, p)) return phase;
   const e = phase < 0.5 ? 2 * phase : 2 - 2 * phase;
   if (kindOf(id, p) !== 'perch') return 0.25 * e + 0.75 * smoothstep(e);
@@ -149,14 +149,14 @@ export function along(id: SourceId, p: Place, phase: number): number {
 }
 
 /** On the way back: the arrows turn. */
-export const goesBack = (id: SourceId, p: Place, phase: number): boolean => !isLoop(id, p) && phase >= 0.5;
+export const goesBack = (id: SoundId, p: Place, phase: number): boolean => !isLoop(id, p) && phase >= 0.5;
 
-export function placeAt(id: SourceId, p: Place, phase: number, out: Out): void {
+export function placeAt(id: SoundId, p: Place, phase: number, out: Out): void {
   pathPoint(id, p, along(id, p, phase), out);
 }
 
 /** The phase nearest to a point, without a change of direction: a moved sound goes on from the finger. */
-export function phaseNear(id: SourceId, p: Place, to: Point, phase: number): number {
+export function phaseNear(id: SoundId, p: Place, to: Point, phase: number): number {
   const loop = isLoop(id, p), lo = !loop && phase >= 0.5 ? 0.5 : 0, len = loop ? 1 : 0.5, at: [number, number] = [0, 0];
   let best = Infinity, found = phase;
   for (let i = 0; i < 400; i++) {
@@ -172,14 +172,14 @@ export function phaseNear(id: SourceId, p: Place, to: Point, phase: number): num
 export const loudAt = (r: number): number => 1 / (1 + 1.5 * Math.max(0, (r - INNER) / (1 - INNER)));
 
 /** How alike the two channels of a sound are, measured: 1 = the same sound in both. */
-const ALIKE: Partial<Record<SourceId, number>> = { forest: 1, rain: 1, ocean: 1, fire: 0.9, fan: 0.8, crickets: 0.4, birds: 1, owl: 1, thunder: 0.6 };
+const ALIKE: Partial<Record<SoundId, number>> = { forest: 1, rain: 1, ocean: 1, fire: 0.9, fan: 0.8, crickets: 0.4, birds: 1, owl: 1, thunder: 0.6 };
 
 /**
  * Gains of a sound at x, y into out[k…k+3]: left→left, right→left,
  * left→right, right→right. Nothing of either channel is lost at a side, and
  * the power stays the same from left to right.
  */
-export function spread(id: SourceId, around: boolean, x: number, y: number, out: Float64Array, k: number): void {
+export function spread(id: SoundId, around: boolean, x: number, y: number, out: Float64Array, k: number): void {
   const reach = OWN[id] ? REACH : 1;
   if (around) {
     out[k] = out[k + 3] = reach;
@@ -187,7 +187,7 @@ export function spread(id: SourceId, around: boolean, x: number, y: number, out:
     return;
   }
   const a = Math.min(1, Math.abs(x)) * Math.PI / 2, moved = Math.sin(a), kept = Math.cos(a);
-  const g = reach * loudAt(Math.hypot(x, y)) / Math.sqrt(1 + (ALIKE[id] ?? 0) * moved);
+  const g = reach * loudAt(Math.hypot(x, y)) / Math.sqrt(1 + (ALIKE[id] ?? (isOwn(id) ? 1 : 0)) * moved);
   // To the left: the right channel moves over to the left one, and the other way round.
   out[k] = x <= 0 ? g : g * kept;
   out[k + 3] = x <= 0 ? g * kept : g;
@@ -204,7 +204,7 @@ const point = (x: unknown, lo = 0): Point | null => {
 };
 
 /** A valid place; undefined for the sound's own default, so untouched recipes stay as they were. */
-export function cleanPlace(id: SourceId, x: unknown): Place | undefined {
+export function cleanPlace(id: SoundId, x: unknown): Place | undefined {
   if (!x || typeof x !== 'object') return undefined;
   const raw = x as Partial<Place>, own = defaultPlace(id);
   if (!(MOVES as readonly unknown[]).includes(raw.move)) return undefined;
@@ -262,4 +262,4 @@ export function drawnPath(line: readonly Point[]): { path: Point[]; loop: boolea
 }
 
 /** Places of the sounds of one composition; a source that is not in it keeps its last place while it fades. */
-export type Places = Partial<Record<SourceId, Place>>;
+export type Places = Partial<Record<SoundId, Place>>;

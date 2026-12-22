@@ -3,24 +3,26 @@
 // moving sound shows its path. The audio thread owns the movement: the map
 // follows its phase (03-Architecture §05) and draws only while it is visible.
 
-import { SOURCE_IDS, type SourceId } from '../audio/sources.ts';
+import { phaseIds, type CoreStatus } from '../audio/protocol.ts';
+import type { SoundId } from '../audio/sources.ts';
 import {
   cleanPlace, defaultPlace, drawnPath, EDGE, goesBack, INNER, isAround, isLoop, kindOf, movesItself, pathPoint, periodOf, PHASE, phaseNear, placeAt,
   ROUTES, shiftPath, within, type Place, type Point, type Route,
 } from '../audio/space.ts';
 import type { Layer, Recipe } from '../model/recipe.ts';
 import { sourceIcon, sourceTint } from './art.ts';
+import { escape } from './dom.ts';
 import { sourceName, t, type MessageKey } from './i18n.ts';
 
 export interface MapHost {
   /** What sounds now: the original while comparing. */
   recipe(): Recipe;
   /** One undoable change; undefined = the sound's own way. */
-  place(source: SourceId, place: Place | undefined, what: string): void;
-  hold(source: SourceId, at: Point | null): void;
-  phase(source: SourceId, phase: number): void;
+  place(source: SoundId, place: Place | undefined, what: string): void;
+  hold(source: SoundId, at: Point | null): void;
+  phase(source: SoundId, phase: number): void;
   playing(): boolean;
-  asleep(source: SourceId): boolean;
+  asleep(source: SoundId): boolean;
   /** A finger is on the map: nothing may be redrawn under it. */
   busy(on: boolean): void;
   render(): void;
@@ -37,7 +39,7 @@ const isRoute = (m: string): m is Route => (ROUTES as readonly string[]).include
 const placeOf = (l: Layer): Place => l.place ?? defaultPlace(l.source);
 
 interface Drag {
-  source: SourceId;
+  source: SoundId;
   pointer: number;
   from: Point;
   /** Icon's middle minus the finger. */
@@ -53,11 +55,11 @@ interface Drag {
 }
 
 export class SoundMap {
-  private chosen: SourceId | null = null;
+  private chosen: SoundId | null = null;
   /** The next stroke over the map draws a path for the chosen sound. */
   private drawing = false;
   private drag: Drag | null = null;
-  private readonly u = new Map<SourceId, number>();
+  private readonly u = new Map<SoundId, number>();
   /** Until then a status may still tell the phase from before our change. */
   private guard = 0;
   private frame = 0;
@@ -89,7 +91,7 @@ export class SoundMap {
   html(r: Recipe): string {
     const l = this.select(r);
     if (!l) return `<p class="mini">${t('mixer.empty')}</p>`;
-    const pins = r.layers.map(x => `<button class="pin ${x === l ? 'sel' : ''} ${x.on ? '' : 'off'}" style="--c:${sourceTint(x.source)}" data-pin="${x.source}" aria-pressed="${x === l}" aria-label="${sourceName(x.source)}"><i>${sourceIcon(x.source)}</i></button>`).join('');
+    const pins = r.layers.map(x => `<button class="pin ${x === l ? 'sel' : ''} ${x.on ? '' : 'off'}" style="--c:${sourceTint(x.source)}" data-pin="${x.source}" aria-pressed="${x === l}" aria-label="${escape(sourceName(x.source))}"><i>${sourceIcon(x.source)}</i></button>`).join('');
     this.shown = null;
     return `<div class="map ${this.drawing ? 'drawing' : ''}" id="map">
       <svg class="field" viewBox="-100 -100 200 200" aria-hidden="true"><defs><radialGradient id="mapfield"><stop offset="0" stop-color="#1b4354"/><stop offset=".42" stop-color="#143341"/><stop offset="1" stop-color="#0c1f2b"/></radialGradient></defs>
@@ -103,7 +105,7 @@ export class SoundMap {
   }
 
   private card(l: Layer): string {
-    const id = l.source, p = placeOf(l), name = sourceName(id);
+    const id = l.source, p = placeOf(l), name = escape(sourceName(id));
     const mode = this.drawing ? 'draw' : isRoute(p.move) ? 'route' : p.move;
     const modes = ['still', ...(movesItself(id) ? ['auto'] : []), 'route', 'draw'];
     return `<div class="mapcard glass"><div class="head"><div class="name"><span class="srcicon" style="--c:${sourceTint(id)}">${sourceIcon(id)}</span>${name}<span class="mini" id="mapWhere">${this.words(l)}</span></div>
@@ -132,7 +134,7 @@ export class SoundMap {
   }
 
   // ---------- movement ----------
-  private phaseOf(id: SourceId): number { return this.u.get(id) ?? PHASE; }
+  private phaseOf(id: SoundId): number { return this.u.get(id) ?? PHASE; }
   private at(l: Layer, p: Place): Point {
     const out: [number, number] = [0, 0];
     placeAt(l.source, p, this.phaseOf(l.source), out);
@@ -140,17 +142,18 @@ export class SoundMap {
   }
 
   /** Phases as the audio thread has them, a few times a second. */
-  status(phases: readonly number[]): void {
+  status(s: CoreStatus): void {
     if (performance.now() < this.guard) return;
-    phases.forEach((phase, k) => {
-      const id = SOURCE_IDS[k], now = this.phaseOf(id);
+    phaseIds(s).forEach((id, k) => {
+      if (!id) return;
+      const phase = s.phases[k], now = this.phaseOf(id);
       const off = phase - now - Math.round(phase - now);
       // Messages come unevenly: small differences are smoothed away.
       this.u.set(id, this.frame && Math.abs(off) < 0.02 ? (now + off * 0.25 + 1) % 1 : phase);
     });
   }
 
-  private setPhase(id: SourceId, phase: number): void {
+  private setPhase(id: SoundId, phase: number): void {
     this.u.set(id, phase);
     this.guard = performance.now() + 400;
     this.host.phase(id, phase);
@@ -177,7 +180,7 @@ export class SoundMap {
     // All around: seats on a small ring, none of them beside the listener's ears.
     const seated = r.layers.filter(l => isAround(l.source, placeOf(l)) && !(this.drag?.source === l.source && this.drag.at));
     for (const pin of map.querySelectorAll<HTMLElement>('.pin')) {
-      const l = this.layer(pin.dataset.pin as SourceId, r);
+      const l = this.layer(pin.dataset.pin as SoundId, r);
       pin.classList.toggle('gone', !l);
       if (!l) continue;
       let p: Point;
@@ -227,7 +230,7 @@ export class SoundMap {
     return [(e.clientX - b.left - R) / R, (e.clientY - b.top - R) / R];
   }
 
-  private choose(id: SourceId): void {
+  private choose(id: SoundId): void {
     if (id === this.chosen) return;
     this.chosen = id;
     this.drawing = false;
@@ -248,7 +251,7 @@ export class SoundMap {
     if (this.drag || e.button > 0 || !target.closest('#map')) return;
     const from = this.spot(e), pin = target.closest<HTMLElement>('.pin');
     if (pin) {
-      const id = pin.dataset.pin as SourceId;
+      const id = pin.dataset.pin as SoundId;
       this.choose(id);
       const l = this.layer(id);
       if (!l) return;
@@ -309,7 +312,7 @@ export class SoundMap {
     this.host.render();
   }
 
-  private change(id: SourceId, p: Place, phase: number | null, what: string): void {
+  private change(id: SoundId, p: Place, phase: number | null, what: string): void {
     this.host.place(id, cleanPlace(id, p), what);
     if (phase !== null) this.setPhase(id, phase);
   }
@@ -318,7 +321,7 @@ export class SoundMap {
   click(target: Element): boolean {
     const b = target.closest<HTMLElement>('[data-pin],[data-map],[data-route]');
     if (!b) return false;
-    if (b.dataset.pin) { this.choose(b.dataset.pin as SourceId); return true; }
+    if (b.dataset.pin) { this.choose(b.dataset.pin as SoundId); return true; }
     const l = this.layer();
     if (!l) return true;
     const id = l.source, p = placeOf(l), around = isAround(id, p), at = this.at(l, p), speed = p.speed;
@@ -348,7 +351,7 @@ export class SoundMap {
     if (out) out.textContent = text;
     this.root.querySelector('#mapSpeed')?.setAttribute('aria-valuetext', text);
   }
-  get source(): SourceId | null { return this.chosen; }
+  get source(): SoundId | null { return this.chosen; }
 
   /** Arrow keys move the icon in hand. */
   key(e: KeyboardEvent): void {
@@ -356,7 +359,7 @@ export class SoundMap {
     const by = ({ ArrowLeft: [-0.08, 0], ArrowRight: [0.08, 0], ArrowUp: [0, -0.08], ArrowDown: [0, 0.08] } as Record<string, Point>)[e.key];
     if (!pin || !by || this.drag) return;
     e.preventDefault();
-    const id = pin.dataset.pin as SourceId, l = this.layer(id);
+    const id = pin.dataset.pin as SoundId, l = this.layer(id);
     if (!l) return;
     this.chosen = id;
     const p = placeOf(l), around = isAround(id, p);

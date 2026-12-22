@@ -13,7 +13,7 @@ import { NatureMix, RATE, seeded, smoothstep } from './nature.ts';
 import { DYNAMICS_SPEC, forestHush, keeperOf, mayBegin, sleepGain, sleepStretch, SWINGING, type Dynamics } from './sleep.ts';
 import { INNER, isAround, kindOf, periodOf, PHASE, placeAt, spread, type Place, type Places, type Point } from './space.ts';
 import { silentMix, type CoreState, type CoreStatus, type MixLevels } from './protocol.ts';
-import { createVoice, EXTRA_SOURCES, LOOPS, LoopVoice, SOURCE_IDS, type LoopId, type SourceId, type Voice } from './sources.ts';
+import { createVoice, EXTRA_SOURCES, LOOPS, LoopVoice, OWN_SLOTS, OwnVoice, SOURCE_IDS, type LoopId, type OwnId, type SoundId, type SourceId, type Voice } from './sources.ts';
 
 /** −1 dBFS sample peak ceiling (03-Architecture §03). */
 export const PEAK_CEILING = Math.pow(10, -1 / 20);
@@ -57,6 +57,11 @@ class Swell {
 
 interface Ramp { from: number; to: number; pos: number; len: number }
 
+/** Own sounds come after the built-in ones in every array. */
+const OWN_AT = SOURCE_IDS.length;
+const COUNT = OWN_AT + OWN_SLOTS;
+const NO_ID: SoundId = 'own-';
+
 /** Position of each source in the level arrays. */
 const AT = Object.fromEntries(SOURCE_IDS.map((id, k) => [id, k])) as Record<SourceId, number>;
 const FOREST = AT.forest, RAIN = AT.rain, OCEAN = AT.ocean;
@@ -66,25 +71,28 @@ const BEDS = [RAIN, OCEAN, FOREST];
 export class EngineCore {
   readonly nature: NatureMix;
   private readonly voices: Voice[];
-  private readonly episodic = EXTRA_SOURCES.map(isEpisodic);
-  private readonly ramps: (Ramp | null)[] = SOURCE_IDS.map(() => null);
+  private readonly own = Array.from({ length: OWN_SLOTS }, () => new OwnVoice());
+  /** What is at each position; own sounds come and go. */
+  private readonly ids: SoundId[] = [...SOURCE_IDS, ...this.own.map(() => NO_ID)];
+  private readonly episodic = [...EXTRA_SOURCES.map(isEpisodic), ...this.own.map(() => false)];
+  private readonly ramps: (Ramp | null)[] = this.ids.map(() => null);
   private balance = true;
   /** Multiplier of each source: sleep × swell; exactly 1 with both off. */
-  private readonly scale = new Float64Array(SOURCE_IDS.length).fill(1);
-  private readonly asleep = new Float64Array(SOURCE_IDS.length).fill(1);
+  private readonly scale = new Float64Array(COUNT).fill(1);
+  private readonly asleep = new Float64Array(COUNT).fill(1);
   private readonly swells: (Swell | null)[];
-  private readonly at = EXTRA_SOURCES.map(id => SOURCE_IDS.indexOf(id));
+  private readonly at = [...EXTRA_SOURCES.map(id => SOURCE_IDS.indexOf(id)), ...this.own.map((_, k) => OWN_AT + k)];
   // The map (R43, R44), by position in SOURCE_IDS. A sound that was never given
   // a place is not in `spatial` and is computed exactly as before.
-  private readonly places: (Place | null)[] = SOURCE_IDS.map(() => null);
-  private readonly held: (Point | null)[] = SOURCE_IDS.map(() => null);
-  private readonly phase = new Float64Array(SOURCE_IDS.length).fill(PHASE);
+  private readonly places: (Place | null)[] = this.ids.map(() => null);
+  private readonly held: (Point | null)[] = this.ids.map(() => null);
+  private readonly phase = new Float64Array(COUNT).fill(PHASE);
   /** Phase added every 64 frames. */
-  private readonly pace = new Float64Array(SOURCE_IDS.length);
+  private readonly pace = new Float64Array(COUNT);
   /** Four gains a source (see spread), and where they are heading. */
-  private readonly space = Float64Array.from({ length: 4 * SOURCE_IDS.length }, (_, k) => (k % 4 === 0 || k % 4 === 3 ? 1 : 0));
+  private readonly space = Float64Array.from({ length: 4 * COUNT }, (_, k) => (k % 4 === 0 || k % 4 === 3 ? 1 : 0));
   private readonly spaceTo = Float64Array.from(this.space);
-  private readonly spatial = new Uint8Array(SOURCE_IDS.length);
+  private readonly spatial = new Uint8Array(COUNT);
   private readonly bed = new Float64Array(12);
   private readonly spot = new Float64Array(2);
   /** Blocks left of a slower move to new places, with a change of the scene. */
@@ -102,8 +110,8 @@ export class EngineCore {
   private frames = 0;
   private speed = 1;
   // By position in SOURCE_IDS: typed arrays, because every frame reads them.
-  private readonly target = new Float64Array(SOURCE_IDS.length);
-  private readonly level = new Float64Array(SOURCE_IDS.length);
+  private readonly target = new Float64Array(COUNT);
+  private readonly level = new Float64Array(COUNT);
   /** Every level has reached its target: nothing to move. */
   private settled = true;
   private keeper: SourceId | null = null;
@@ -123,8 +131,8 @@ export class EngineCore {
   constructor(random: () => number = Math.random, recording: Int16Array | null = null, seed = 1 + Math.floor(Math.random() * 1e9)) {
     // The P2 voices never draw from P0's generator: its sequence stays P0's.
     this.nature = new NatureMix(random, recording);
-    this.voices = EXTRA_SOURCES.map((id, k) => createVoice(id, seed + 7919 * (k + 1)));
-    this.swells = SOURCE_IDS.map((id, k) => SWINGING.includes(id) ? new Swell(seeded(seed + 104729 * (k + 1))) : null);
+    this.voices = [...EXTRA_SOURCES.map((id, k) => createVoice(id, seed + 7919 * (k + 1))), ...this.own];
+    this.swells = this.ids.map((id, k) => (SWINGING as readonly SoundId[]).includes(id) ? new Swell(seeded(seed + 104729 * (k + 1))) : null);
   }
 
   /** The recording of a looped source; its channel stays at zero without one. */
@@ -136,6 +144,25 @@ export class EngineCore {
   /** The recorded calls of an episodic source; silent without them. */
   setCalls(id: CallsId, pcm: Int16Array): void {
     (this.episodes(id) as CallVoice).load(pcm);
+  }
+
+  /** An own sound takes a place in the engine; it is silent until the next mix. */
+  setOwn(slot: number, id: OwnId, pcm: Int16Array): void {
+    if (!this.own[slot]) throw new Error('No such place: ' + slot);
+    const k = OWN_AT + slot;
+    this.own[slot].load(pcm);
+    this.ids[k] = pcm.length ? id : NO_ID;
+    this.level[k] = this.target[k] = 0;
+    this.ramps[k] = this.places[k] = this.held[k] = null;
+    this.phase[k] = PHASE;
+    this.pace[k] = this.spatial[k] = 0;
+    this.asleep[k] = this.scale[k] = 1;
+    for (let c = 0; c < 4; c++) this.space[4 * k + c] = this.spaceTo[4 * k + c] = c === 0 || c === 3 ? 1 : 0;
+  }
+
+  /** −1 for an own sound that is not here. */
+  private find(id: SoundId): number {
+    return this.ids.indexOf(id);
   }
 
   private episodes(id: (typeof EPISODIC)[number]): CallVoice | ThunderVoice {
@@ -163,10 +190,9 @@ export class EngineCore {
 
   /** Places of the composition's sounds (R43). glide: seconds, with a change of the scene. */
   setPlaces(places: Places, glide = 0): void {
-    for (const id of SOURCE_IDS) {
-      const p = places[id];
+    for (let k = 0; k < COUNT; k++) {
+      const id = this.ids[k], p = places[id];
       if (!p) continue;
-      const k = AT[id];
       this.places[k] = p;
       this.pace[k] = kindOf(id, p) ? SLOW / RATE / periodOf(id, p) : 0;
     }
@@ -175,12 +201,14 @@ export class EngineCore {
   }
 
   /** A sound under the finger follows it; null lets it go. */
-  hold(id: SourceId, at: Point | null): void {
-    this.held[AT[id]] = at;
+  hold(id: SoundId, at: Point | null): void {
+    const k = this.find(id);
+    if (k >= 0) this.held[k] = at;
   }
 
-  setPhase(id: SourceId, phase: number): void {
-    if (Number.isFinite(phase)) this.phase[AT[id]] = ((phase % 1) + 1) % 1;
+  setPhase(id: SoundId, phase: number): void {
+    const k = this.find(id);
+    if (k >= 0 && Number.isFinite(phase)) this.phase[k] = ((phase % 1) + 1) % 1;
   }
 
   /** Every 64 frames: one step along each path, and the gains of that place. */
@@ -192,7 +220,7 @@ export class EngineCore {
     for (let k = 0; k < places.length; k++) {
       const p = places[k];
       if (!p) continue;
-      const id = SOURCE_IDS[k], h = held[k];
+      const id = this.ids[k], h = held[k];
       if (!h && !fresh) { phase[k] += pace[k]; if (phase[k] >= 1) phase[k] -= 1; }
       if (this.level[k] <= 1e-6 && this.target[k] === 0 && !fresh) continue;
       let around: boolean;
@@ -225,8 +253,8 @@ export class EngineCore {
       for (const v of this.voices) v.setDepth?.(this.depth);
     }
     this.swing = near(this.swing, spec.swing, 3);
-    for (let k = 0; k < SOURCE_IDS.length; k++) {
-      const id = SOURCE_IDS[k];
+    for (let k = 0; k < COUNT; k++) {
+      const id = this.ids[k];
       // Only a change of the mix can make this step: then it takes seconds.
       asleep[k] = near(asleep[k], p > 0 ? sleepGain(id, p, keeper) : 1, 2);
       let x = asleep[k];
@@ -283,15 +311,16 @@ export class EngineCore {
    * actually reached.
    */
   setMix(mix: MixLevels, glide = 0): void {
-    const next = silentMix();
+    const next = silentMix() as Record<SoundId, number>;
     for (const id of SOURCE_IDS) next[id] = clamp01(mix[id]);
+    this.own.forEach((v, slot) => { const id = this.ids[OWN_AT + slot] as OwnId; next[id] = v.loaded ? clamp01(mix[id] ?? 0) : 0; });
     if (!this.nature.hasForest) next.forest = 0;
     this.voices.forEach((v, k) => { if (v instanceof LoopVoice && !v.loaded) next[EXTRA_SOURCES[k]] = 0; });
     for (const id of EPISODIC) {
       if (!this.episodes(id).loaded) next[id] = 0;
       else if (next[id] > 0 && this.target[AT[id]] === 0) this.episodes(id).wake(this.level[AT[id]] < 1e-3);
     }
-    SOURCE_IDS.forEach((id, k) => {
+    this.ids.forEach((id, k) => {
       if (glide > 0 && this.state !== 'idle' && this.state !== 'ended') {
         const from = this.level[k];
         this.ramps[k] = from === next[id] ? null : { from, to: next[id], pos: 0, len: Math.max(1, Math.round(glide * RATE)) };
@@ -299,7 +328,7 @@ export class EngineCore {
         this.ramps[k] = null;
       }
     });
-    SOURCE_IDS.forEach((id, k) => { this.target[k] = next[id]; });
+    this.ids.forEach((id, k) => { this.target[k] = next[id]; });
     this.settled = false;
     this.keeper = keeperOf(next);
   }
@@ -371,6 +400,7 @@ export class EngineCore {
       rendered: this.rendered,
       sleep: this.progress,
       phases: Array.from(this.phase),
+      own: this.own.map((v, slot) => (v.loaded ? this.ids[OWN_AT + slot] as OwnId : null)),
     };
   }
 
@@ -430,7 +460,7 @@ export class EngineCore {
       const lv = this.level, tg = this.target, ramps = this.ramps, scale = this.scale;
       if (!this.settled) {
         this.settled = true;
-        for (let c = 0; c < SOURCE_IDS.length; c++) {
+        for (let c = 0; c < COUNT; c++) {
           const ramp = ramps[c];
           if (ramp) {
             const x = ++ramp.pos / ramp.len;

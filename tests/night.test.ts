@@ -92,7 +92,7 @@ class FakeEngine implements EnginePort {
   async idle() { this.calls.push('idle'); }
 }
 
-const status = (runId: number, t: number): CoreStatus => ({ runId, state: 'playing', t, end: 900, envelope: 1, peak: 0.3, limited: 0, rendered: 0, sleep: 0, phases: [] });
+const status = (runId: number, t: number): CoreStatus => ({ runId, state: 'playing', t, end: 900, envelope: 1, peak: 0.3, limited: 0, rendered: 0, sleep: 0, phases: [], own: [] });
 
 let engine: FakeEngine, journal: Journal, input: SessionInput, session: Session;
 beforeEach(() => {

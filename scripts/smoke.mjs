@@ -26,7 +26,10 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}/`;
 
 const engines = { chromium, webkit };
-const wanted = process.argv.slice(2).length ? process.argv.slice(2) : ['chromium', 'webkit'];
+// node scripts/smoke.mjs chromium [only=own]: one scenario while working on it.
+const only = process.argv.find(a => a.startsWith('only='))?.slice(5);
+const names = process.argv.slice(2).filter(a => !a.startsWith('only='));
+const wanted = names.length ? names : ['chromium', 'webkit'];
 const results = [];
 
 async function journal(page) {
@@ -208,9 +211,9 @@ async function run(name, mode) {
     // R52, R55, R56: noise from the library while the browser is offline.
     await page.click('.dock [data-act="go"][data-to="library"]');
     await page.waitForSelector('.panel.open[data-screen="library"]');
-    const names = await page.$$eval('.soundtile b', n => n.map(x => x.textContent));
+    const names = await page.$$eval('.soundtile[data-act="lib"] b', n => n.map(x => x.textContent));
     const perRow = await page.$$eval('.soundtile', n => n.filter(x => x.offsetTop === n[0].offsetTop).length);
-    step('library: fifteen sounds, three in a row', names.length === 15 && perRow === 3, names.join(', '));
+    step('library: fifteen sounds, three in a row', names.length === 15 && perRow === 3 && !!(await page.$('.soundtile.add')), names.join(', '));
     step('the note says what is heard, the licence is in the details', !(await text('.soundtile[data-src="forest"] .mini')).includes('CC0') && (await page.textContent('.origin')).includes('CC0'));
     await page.click('[data-act="cat"][data-cat="noise"]');
     step('category «Шум»: four noises', (await page.$$('.soundtile')).length === 4);
@@ -792,6 +795,171 @@ async function backupSmoke(name) {
   }
 }
 
+/** Own sounds (R14, R26 / T04): microphone, file, trimming, deleting, backup. */
+async function ownSmoke(name) {
+  if (name !== 'chromium') return; // only there is a stand-in for the microphone
+  const browser = await engines[name].launch({ args: ['--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+  const errors = [], step = (s, ok, info = '') => {
+    results.push({ label: name + '/own', s, ok });
+    console.log((ok ? 'ok  ' : 'FAIL') + ' ' + name + '/own · ' + s + (info ? ' · ' + info : ''));
+  };
+  const phone = async (locale, refuse = false) => {
+    const context = await browser.newContext({ locale, viewport: { width: 393, height: 805 }, acceptDownloads: true }), page = await context.newPage();
+    page.setDefaultTimeout(10000);
+    page.on('pageerror', e => errors.push(String(e)));
+    await page.addInitScript(no => {
+      navigator.canShare = () => false;
+      const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      window.asked = 0; window.tracks = [];
+      navigator.mediaDevices.getUserMedia = async c => { window.asked++; if (no) throw new DOMException('no', 'NotAllowedError'); const s = await ask(c); window.tracks.push(...s.getTracks()); return s; };
+    }, refuse);
+    await page.goto(base);
+    await page.click('[data-act="open"]');
+    await page.click('.dock [data-to="library"]');
+    return page;
+  };
+  const wav = (seconds, amp = 0.1) => {
+    const n = 22050 * seconds, b = Buffer.alloc(44 + n * 2);
+    b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(22050, 24); b.writeUInt32LE(44100, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+    for (let i = 0; i < n; i++) b.writeInt16LE(Math.round((Math.random() * 2 - 1) * amp * 32767), 44 + 2 * i);
+    return b;
+  };
+  const choose = async (page, file, by = '[data-own="file"]') => { const chooser = page.waitForEvent('filechooser'); await page.click(by); await (await chooser).setFiles(file); };
+  const toast = async (page, part) => { await page.waitForFunction(p => [...document.querySelectorAll('#toasts .toast')].some(t => t.textContent.includes(p)), part); return true; };
+  const log = page => page.evaluate(() => JSON.parse(localStorage.getItem('tr.journal.v1') ?? '[]'));
+  try {
+    const a = await phone('ru-RU');
+    await a.click('[data-cat="own"]');
+    step('the microphone is not asked for before «Record»', await a.evaluate(() => window.asked) === 0 && (await a.$$('.soundtile')).length === 1);
+    await a.click('[data-act="ownNew"]');
+    await a.click('[data-own="record"]');
+    await a.waitForSelector('[data-own="stop"]');
+    await a.waitForTimeout(1200);
+    a.once('dialog', d => void d.accept());
+    await a.click('[data-own="back"]');
+    await a.waitForSelector('[data-own="record"]');
+    step('cancelled: the microphone is let go', await a.evaluate(() => window.tracks.every(t => t.readyState === 'ended')));
+    await a.click('[data-own="record"]');
+    await a.waitForSelector('[data-own="stop"]');
+    await a.waitForTimeout(4600);
+    const seen = await a.textContent('.rec time'), bars = (await a.$$('.rec .level i')).length;
+    await a.click('[data-own="stop"]');
+    await a.waitForSelector('#wave');
+    step('recorded: time and level moved, the microphone is let go', seen === '0:04' && bars > 20 && await a.evaluate(() => window.tracks.length === 2 && window.tracks.every(t => t.readyState === 'ended')), seen + ', ' + bars);
+    let asked = 0;
+    a.once('dialog', d => { asked++; void d.dismiss(); });
+    await a.keyboard.press('Escape');
+    step('a recording is not lost by one tap', asked === 1 && !!(await a.$('#wave')));
+    await a.fill('#ownName', 'Дача <i>1</i>');
+    await a.click('[data-own="art"][data-v="home"]');
+    step('a chosen icon keeps the typed name', await a.inputValue('#ownName') === 'Дача <i>1</i>');
+    await a.click('[data-own="save"]');
+    await toast(a, 'Дача <i>1</i>');
+    step('saved: in the library and in the composition, a name is only text', (await a.textContent('.ownwrap .soundtile.chosen b')) === 'Дача <i>1</i>' && !(await a.$('.ownwrap i')));
+
+    await a.click('[data-act="ownNew"]');
+    await choose(a, { name: 'x.wav', mimeType: 'audio/wav', buffer: Buffer.from('not a sound at all') });
+    await a.waitForSelector('.panel.own .warnline');
+    const bad = await a.textContent('.panel.own .warnline');
+    await choose(a, { name: 'x.wav', mimeType: 'audio/wav', buffer: wav(1) });
+    await a.waitForFunction(() => document.querySelector('.panel.own .warnline')?.textContent.includes('коротко'));
+    step('a file that is no sound, and one too short, are refused', bad.includes('не удалось прочитать'));
+    await choose(a, { name: 'Прибой.long.wav', mimeType: 'audio/wav', buffer: wav(200) });
+    await a.waitForSelector('#wave');
+    const first = await a.textContent('#tLen');
+    const drag = async (id, dx) => { const b = await (await a.$(id)).boundingBox(); await a.mouse.move(b.x + 22, b.y + 60); await a.mouse.down(); await a.mouse.move(b.x + 22 + dx, b.y + 60, { steps: 4 }); await a.mouse.up(); };
+    step('a long file: three minutes at most, named after the file', first.startsWith('3:00') && await a.inputValue('#ownName') === 'Прибой.long', first);
+    await drag('#handB', -250);
+    await drag('#handA', 20);
+    await a.focus('#handA');
+    const before = Number(await a.getAttribute('#handA', 'aria-valuenow'));
+    await a.keyboard.press('ArrowRight');
+    const cut = await a.textContent('#tLen');
+    step('the ends move by finger and by key', !cut.startsWith('3:') && Number(await a.getAttribute('#handA', 'aria-valuenow')) === before + 0.5, cut);
+    await a.click('[data-own="join"]');
+    await a.waitForTimeout(400);
+    const at = await a.evaluate(() => [document.querySelector('#playhead').hidden, parseFloat(document.querySelector('#playhead').style.left), parseFloat(document.querySelector('#handB').style.left)]);
+    step('the join is played from just before it', !at[0] && at[1] < at[2] && at[1] > at[2] - 4, at.join(' '));
+    await a.click('[data-own="save"]');
+    await toast(a, 'Прибой.long');
+    step('two of them in the library, nothing plays by itself', (await a.$$('.ownwrap')).length === 2 && !(await log(a)).some(e => e.ev === 'start'));
+
+    await a.click('#npClose');
+    await a.waitForTimeout(450);
+    await a.click('#play');
+    await a.waitForFunction(() => JSON.parse(localStorage.getItem('tr.journal.v1')).some(e => e.ev === 'start'));
+    await a.waitForTimeout(1500);
+    const start = (await log(a)).find(e => e.ev === 'start');
+    step('they play with the others', Object.keys(start.data.mix).filter(k => k.startsWith('own-')).length === 2 && !(await log(a)).some(e => /error/.test(e.ev)), JSON.stringify(start.data.mix));
+    await a.click('.dock [data-to="mixer"]');
+    step('the mixer shows them with a level', (await a.$$('.track input[data-level^="own-"]')).length === 2 && (await a.textContent('#tracks')).includes('Дача <i>1</i>'));
+    await a.click('[data-act="mtab"][data-tab="map"]');
+    step('and the map has a place for them', (await a.$$('.pin[data-pin^="own-"]')).length === 2);
+    await a.click('[data-act="mtab"][data-tab="list"]');
+    await a.click('[data-act="save"]');
+    await a.click('.track ~ button[data-to="library"], button.glass.wide[data-to="library"]');
+    await a.click('[data-act="ownNew"]');
+    step('no recording while it sounds', (await a.textContent('.sheet')).includes('Сначала останови звук') && !(await a.$('.panel.own')));
+    await a.click('.sheet .row [data-close]');
+
+    await a.click('[data-act="ownMore"]');
+    await a.click('[data-x="delete"]');
+    step('before deleting: which compositions have it', (await a.textContent('.uses')).includes('Лесное озеро'));
+    await a.click('#ownDelete');
+    await toast(a, 'удалён');
+    step('deleted from the library and the composition, the rest plays on', (await a.$$('.ownwrap')).length === 1 && (await a.$$('.ownwrap .chosen')).length === 1 && await a.evaluate(() => !document.querySelector('.sheet')));
+
+    await a.click('#npClose');
+    await a.waitForTimeout(450);
+    await a.click('#stop');
+    await a.click('.top [data-to="collection"]');
+    await a.click('[data-act="more"][data-id="scene:lake"]');
+    await a.click('[data-x="share"]');
+    step('sharing says that own sounds stay here', (await a.textContent('#shareOwn')).includes('1'));
+    await a.click('.sheet [data-close]');
+    await a.click('.bar [data-to="player"]');
+    await a.click('.top [data-to="settings"]');
+    await a.click('[data-act="backupSave"]');
+    const asks = !(await a.isChecked('#withOwn'));
+    await a.check('#withOwn');
+    await a.waitForFunction(() => !document.querySelector('#backupOk').disabled);
+    const saving = a.waitForEvent('download');
+    await a.click('#backupOk');
+    const file = await readFile(await (await saving).path()), head = JSON.parse(file.subarray(0, file.indexOf(10)).toString());
+    step('a backup takes them only when asked to', asks && head.sounds.length === 1 && file.length - file.indexOf(10) - 1 === head.sounds[0].bytes, file.length + ' bytes');
+    await a.reload();
+    await a.waitForSelector('.dock');
+    await a.click('.dock [data-to="library"]');
+    await a.click('[data-cat="own"]');
+    step('kept after a restart', (await a.$$('.ownwrap .chosen')).length === 1);
+
+    const b = await phone('en-US', true);
+    await b.click('[data-act="ownNew"]');
+    await b.click('[data-own="record"]');
+    await b.waitForSelector('[data-own="file"].mint');
+    step('microphone refused: a way through a file, nothing in the phone settings', !/settings/i.test(await b.textContent('.panel.own .pbody')));
+    await b.click('[data-own="back"]');
+    await b.click('#npClose');
+    await b.waitForTimeout(450);
+    await b.click('.top [data-to="settings"]');
+    await choose(b, { name: 'x.trelax', mimeType: 'application/octet-stream', buffer: file.subarray(0, file.length - 100) }, '[data-act="backupOpen"]');
+    const short = await toast(b, 'damaged');
+    await choose(b, { name: 'x.trelax', mimeType: 'application/octet-stream', buffer: file }, '[data-act="backupOpen"]');
+    await b.waitForSelector('#withSounds');
+    await b.click('#restoreOk');
+    await toast(b, 'Restored');
+    await b.click('.bar [data-to="player"]');
+    await b.click('.dock [data-to="library"]');
+    await b.click('[data-cat="own"]');
+    step('on another phone: a cut file changes nothing, a whole one brings the sound', short && (await b.$$('.ownwrap .chosen')).length === 1);
+    step('no page errors', errors.length === 0, errors.join(' | '));
+  } catch (error) {
+    step('exception', false, String(error).split('\n').slice(0, 6).join(' / '));
+  } finally {
+    await browser.close();
+  }
+}
+
 /** Sharing (R17, T05): a link made on one phone, opened on another. */
 async function shareSmoke(name) {
   const browser = await engines[name].launch(name === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {});
@@ -867,12 +1035,15 @@ async function shareSmoke(name) {
   }
 }
 
+const scenarios = { backup: backupSmoke, share: shareSmoke, own: ownSmoke, scene: sceneSmoke, map: mapSmoke, night: nightSmoke, atmosphere: atmosphereSmoke };
+if (only && !scenarios[only]) throw new Error('No such scenario: ' + only);
 for (const name of wanted) {
+  if (only) { await scenarios[only](name); continue; }
   // Every scenario has a browser of its own: three lanes at the same time.
   await Promise.all([
     (async () => { await standalone(name); await mapSmoke(name); await atmosphereSmoke(name); await nightSmoke(name); })(),
     (async () => { await run(name, 'direct'); if (name === 'chromium') await run(name, 'stream'); await sceneSmoke(name); })(),
-    (async () => { await backupSmoke(name); await shareSmoke(name); })(),
+    (async () => { await backupSmoke(name); await shareSmoke(name); await ownSmoke(name); })(),
   ]);
 }
 server.close();
