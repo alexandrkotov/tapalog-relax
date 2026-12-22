@@ -15,13 +15,18 @@ export function smoothstep(x: number): number {
 
 /** Validate the canonical 44-byte header used by p0/greenfield.wav. */
 export function readForest(buffer: ArrayBuffer): Int16Array {
+  return readLoop(buffer, FOREST_FRAMES, 'Greenfield');
+}
+
+/** A prepared loop: canonical header, stereo, 16 bit, 22 050 Hz, known length. */
+export function readLoop(buffer: ArrayBuffer, frames: number, name: string): Int16Array {
   const h = new DataView(buffer);
-  if (buffer.byteLength !== 44 + FOREST_FRAMES * 4 ||
+  if (buffer.byteLength !== 44 + frames * 4 ||
       h.getUint32(0) !== 0x52494646 || h.getUint32(8) !== 0x57415645 ||
       h.getUint16(20, true) !== 1 || h.getUint16(22, true) !== 2 ||
       h.getUint32(24, true) !== RATE || h.getUint16(34, true) !== 16 ||
       h.getUint32(36) !== 0x64617461 || h.getUint32(40, true) !== buffer.byteLength - 44) {
-    throw new Error('Invalid Greenfield recording');
+    throw new Error('Invalid ' + name + ' recording');
   }
   return new Int16Array(buffer, 44);
 }

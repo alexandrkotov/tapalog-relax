@@ -8,10 +8,12 @@
 // system player) shipped at ./p0/.
 
 import type { Plan } from './envelope.ts';
-import { readForest, RATE } from './nature.ts';
+import { FOREST_FRAMES, readLoop, RATE } from './nature.ts';
 import type { FromWorklet, MixLevels, ToWorklet } from './protocol.ts';
+import { LOOPS } from './sources.ts';
 import workletUrl from './worklet.ts?worker&url';
 import forestUrl from '../../p0/greenfield.wav?url';
+import fanUrl from '../assets/fan.wav?url';
 
 export type OutputMode = 'direct' | 'stream';
 
@@ -125,7 +127,7 @@ export class AudioEngine {
     void ctx.close().catch(() => {});
   }
 
-  /** Load worklet and forest once. Safe to await repeatedly. */
+  /** Load the worklet and the recordings once. Safe to await repeatedly. */
   prepare(): Promise<void> {
     if (!this.loading) {
       this.loading = this.load().catch(error => {
@@ -139,16 +141,18 @@ export class AudioEngine {
   private async load(): Promise<void> {
     const ctx = this.ctx;
     if (!ctx) throw new Error('AudioContext not unlocked');
-    const [, pcm] = await Promise.all([
+    const recording = (url: string, frames: number, name: string) => fetch(url).then(async r => {
+      if (!r.ok) throw new Error('recording missing (' + r.status + ')');
+      return readLoop(await r.arrayBuffer(), frames, name);
+    }).catch(error => {
+      // The other sounds still work without the recording (P0 behaviour).
+      this.emit({ type: 'error', message: name + ': ' + String(error) });
+      return null;
+    });
+    const [, pcm, fan] = await Promise.all([
       ctx.audioWorklet.addModule(workletUrl),
-      fetch(forestUrl).then(async r => {
-        if (!r.ok) throw new Error('Forest recording missing (' + r.status + ')');
-        return readForest(await r.arrayBuffer());
-      }).catch(error => {
-        // Rain and surf still work without the recording (P0 behaviour).
-        this.emit({ type: 'error', message: 'forest: ' + String(error) });
-        return null;
-      }),
+      recording(forestUrl, FOREST_FRAMES, 'forest'),
+      recording(fanUrl, LOOPS.fan, 'fan'),
     ]);
     const node = new AudioWorkletNode(ctx, 'tapalog-relax', {
       numberOfInputs: 0,
@@ -160,6 +164,10 @@ export class AudioEngine {
       const copy = pcm.slice();
       this.post({ type: 'forest', pcm: copy }, node, [copy.buffer]);
       this.forestLoaded = true;
+    }
+    if (fan) {
+      const copy = fan.slice();
+      this.post({ type: 'loop', source: 'fan', pcm: copy }, node, [copy.buffer]);
     }
     if (this._mode === 'stream') {
       const dest = ctx.createMediaStreamDestination();

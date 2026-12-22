@@ -1,11 +1,17 @@
 import { readFileSync } from 'node:fs';
-import { readForest, RATE } from '../src/audio/nature.ts';
+import { LOOPS } from '../src/audio/sources.ts';
+import { readForest, readLoop, RATE } from '../src/audio/nature.ts';
 
 export const ROOT = new URL('../', import.meta.url);
 
 export function forest(): Int16Array {
   const file = readFileSync(new URL('p0/greenfield.wav', ROOT));
   return readForest(Uint8Array.from(file).buffer);
+}
+
+export function fan(): Int16Array {
+  const file = readFileSync(new URL('src/assets/fan.wav', ROOT));
+  return readLoop(Uint8Array.from(file).buffer, LOOPS.fan, 'fan');
 }
 
 export interface P0Module {

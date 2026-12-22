@@ -4,8 +4,8 @@ import { EngineCore, PEAK_CEILING, SCENE_GLIDE_SECONDS } from '../src/audio/core
 import { makePlan } from '../src/audio/envelope.ts';
 import { NatureMix, RATE, seeded } from '../src/audio/nature.ts';
 import { silentMix, type MixLevels } from '../src/audio/protocol.ts';
-import { createVoice, EXTRA_SOURCES, SOURCES } from '../src/audio/sources.ts';
-import { forest } from './helpers.ts';
+import { createVoice, EXTRA_SOURCES, LoopVoice, SOURCES } from '../src/audio/sources.ts';
+import { fan, forest } from './helpers.ts';
 
 const loop = forest();
 const mix = (m: Partial<MixLevels>): MixLevels => ({ ...silentMix(), ...m });
@@ -24,6 +24,7 @@ describe('Synthesised voices', () => {
   for (const id of EXTRA_SOURCES) {
     test(id + ': finite, bounded, centred and not silent', () => {
       const v = createVoice(id, 42);
+      if (v instanceof LoopVoice) v.load(fan());
       let sum = 0, sq = 0, peak = 0;
       const n = RATE * 20;
       for (let i = 0; i < n; i++) {
@@ -46,6 +47,7 @@ describe('Synthesised voices', () => {
     const rain = rms(ref, 20).rms;
     for (const id of EXTRA_SOURCES) {
       const c = new EngineCore(seeded(3), loop, 11);
+      c.setLoop('fan', fan());
       c.start(1, makePlan(120), mix({ [id]: SOURCES[id].start / 100 }), 1);
       const db = 20 * Math.log10(rms(c, 20).rms / rain);
       expect(Math.abs(db), id + ' ' + db.toFixed(1) + ' dB').toBeLessThan(9);

@@ -427,7 +427,7 @@ function libraryHtml(): string {
       return `<button class="soundtile ${on ? 'chosen' : ''}" data-act="lib" data-src="${id}" style="--c:${sourceTint(id)}" aria-pressed="${on}" aria-label="${sourceName(id)}: ${on ? t('library.added') : t('library.add')}">
         <span class="mark">${icon(on ? 'check' : 'plus')}</span><span class="orb">${sourceIcon(id)}</span><b>${sourceName(id)}</b><span class="mini">${sourceNote(id)}</span></button>`;
     }).join('')}</div>
-    <details class="origin mini"><summary>${t('library.origin')}</summary><p>${t('library.origin.forest')}</p><p>${t('library.origin.synth')}</p></details>`;
+    <details class="origin mini"><summary>${t('library.origin')}</summary><p>${t('library.origin.forest')}</p><p>${t('library.origin.fan')}</p><p>${t('library.origin.synth')}</p></details>`;
 }
 
 function curveIcon(type: (typeof FADE_TYPES)[number]): string {

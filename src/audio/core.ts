@@ -10,7 +10,7 @@
 import { extendPlan, gainAt, makePlan, type Plan } from './envelope.ts';
 import { NatureMix, RATE } from './nature.ts';
 import { silentMix, type CoreState, type CoreStatus, type MixLevels } from './protocol.ts';
-import { createVoice, EXTRA_SOURCES, SOURCE_IDS, type Voice } from './sources.ts';
+import { createVoice, EXTRA_SOURCES, LOOPS, LoopVoice, SOURCE_IDS, type LoopId, type Voice } from './sources.ts';
 
 /** −1 dBFS sample peak ceiling (03-Architecture §03). */
 export const PEAK_CEILING = Math.pow(10, -1 / 20);
@@ -62,6 +62,12 @@ export class EngineCore {
     this.voices = EXTRA_SOURCES.map((id, k) => createVoice(id, seed + 7919 * (k + 1)));
   }
 
+  /** The recording of a looped source; its channel stays at zero without one. */
+  setLoop(id: LoopId, pcm: Int16Array): void {
+    if (pcm.length !== LOOPS[id] * 2) throw new Error('Invalid length: ' + id);
+    (this.voices[EXTRA_SOURCES.indexOf(id)] as LoopVoice).load(pcm);
+  }
+
   setBalance(on: boolean): void {
     this.balance = on;
   }
@@ -97,6 +103,7 @@ export class EngineCore {
     const next = silentMix();
     for (const id of SOURCE_IDS) next[id] = clamp01(mix[id]);
     if (!this.nature.hasForest) next.forest = 0;
+    this.voices.forEach((v, k) => { if (v instanceof LoopVoice && !v.loaded) next[EXTRA_SOURCES[k]] = 0; });
     SOURCE_IDS.forEach((id, k) => {
       if (glide > 0 && this.state !== 'idle' && this.state !== 'ended') {
         const from = this.level[id];

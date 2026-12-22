@@ -1,11 +1,12 @@
-// Sound sources beyond the P0 trio. All are synthesised block by block on the
-// audio thread from their own random generators, so adding them never changes
+// Sound sources beyond the P0 trio. All but the fan are synthesised block by
+// block on the audio thread from their own random generators, so adding them never changes
 // the approved P0 rain / surf / forest samples (tests/nature.test.ts).
 //
 // Stream, wind, fire and crickets (P2) are placeholders written for this
 // project: recorded material may replace them once its rights are confirmed;
-// the ids and the mixer stay the same. The coloured noises and the fan (P4,
-// R52, R53) are meant to stay synthetic: no file, no loop, no seam.
+// the ids and the mixer stay the same. The coloured noises (P4, R52) are meant
+// to stay synthetic: no file, no loop, no seam. The fan (R53) is a recording:
+// two synthetic ones sounded like surf or like a buzz on the iPhone.
 
 import { RATE } from './nature.ts';
 
@@ -70,6 +71,11 @@ class Svf {
     this.a1 = 1 / (1 + g * (g + this.k));
     this.a2 = g * this.a1;
     this.a3 = g * this.a2;
+  }
+  /** A new tone from silence, without a new object on the audio thread. */
+  reset(freq: number, q: number): void {
+    this.ic1 = this.ic2 = 0;
+    this.set(freq, q);
   }
   run(x: number): void {
     const v3 = x - this.ic2;
@@ -193,54 +199,40 @@ class Wind implements Voice {
 }
 
 /**
- * Fireplace: a flickering body, a thin hiss, crackles and an occasional pop.
- * The body sits at 300–600 Hz: the first version lived below 200 Hz, where a
- * phone speaker is silent, and nobody heard it (Saša, 21.12.2026).
+ * Fireplace: crackles in small bursts over a faint, steady bed. Chosen by Saša
+ * on the iPhone (variant «О1», 21.12.2026): a flickering body was taken for
+ * gusts of wind, and a low roar is silent on a phone speaker.
  */
 class Fire implements Voice {
   left = 0;
   right = 0;
   private readonly r: () => number;
-  private readonly roar = new Svf(130, 0.7);
-  private readonly body = new Svf(420, 0.6);
-  private readonly hiss = new Svf(3000, 0.6);
-  private readonly flick: Drift;
-  private readonly glow: Drift;
-  /** Until when crackles come thick, frames; wood burns in bursts. */
+  private readonly bed = new Svf(500, 0.5);
+  /** Frames left of a burst; wood crackles in bursts. */
   private burst = 0;
-  private readonly sparks = Array.from({ length: 12 }, () => ({ on: false, amp: 0, rise: 0, decay: 0, pan: 0, f: new Svf(2000, 2) }));
-  constructor(seed: number) {
-    this.r = rng(seed);
-    this.flick = new Drift(this.r, 0.09, 0.16);
-    this.glow = new Drift(this.r, 1.2, 3);
-  }
+  private readonly sparks = Array.from({ length: 16 }, () => ({ on: false, amp: 0, rise: 0, decay: 0, pan: 0, f: new Svf(2000, 3) }));
+  constructor(seed: number) { this.r = rng(seed); }
   next(): void {
     const r = this.r;
-    const n = r() * 2 - 1;
-    this.roar.run(n);
-    this.body.run(n);
-    this.hiss.run(r() * 2 - 1);
-    const flame = (0.35 + 1.1 * this.flick.next()) * (0.7 + 0.6 * this.glow.next());
-    const base = (this.roar.low * 0.4 + this.body.band * 0.8) * flame + this.hiss.band * 0.05;
-    let l = base, rr = base;
+    this.bed.run(r() * 2 - 1);
+    let l = this.bed.low * 0.035, rr = l;
     if (this.burst > 0) this.burst--;
-    else if (r() < 0.5 / RATE) this.burst = Math.round(RATE * (0.15 + 0.5 * r()));
-    if (r() < (this.burst > 0 ? 30 : 5) / RATE) {
+    else if (r() < 0.45 / RATE) this.burst = Math.round(RATE * (0.1 + 0.5 * r()));
+    if (r() < (this.burst > 0 ? 45 : 7) / RATE) {
       const s = this.sparks.find(x => !x.on);
       if (s) {
-        const pop = r() < 0.05;
+        const t = r(), pop = t < 0.05, tick = t > 0.55;
         s.on = true;
-        s.f.set(pop ? 650 + 450 * r() : 1500 + 3000 * r(), pop ? 1.5 : 2.2);
-        // Capped, with a soft edge: a crackle must never startle a sleeper.
-        s.amp = pop ? 0.7 : 0.25 + 0.6 * r() * r();
+        s.f.reset(pop ? 500 + 500 * r() : tick ? 3000 + 3500 * r() : 1100 + 1800 * r(), pop ? 2.5 : 3);
+        s.amp = pop ? 0.9 : 0.12 + 0.7 * r() ** 3;
+        s.decay = Math.exp(-1 / (RATE * (pop ? 0.018 : tick ? 0.0015 + 0.002 * r() : 0.004 + 0.006 * r())));
         s.rise = 0;
-        s.decay = Math.exp(-1 / (RATE * (pop ? 0.016 : 0.003 + 0.007 * r())));
-        s.pan = 0.25 + 0.5 * r();
+        s.pan = 0.3 + 0.4 * r();
       }
     }
     for (const s of this.sparks) {
       if (!s.on) continue;
-      s.rise += (1 - s.rise) * 0.06;
+      s.rise += (1 - s.rise) * 0.12;
       s.f.run((r() * 2 - 1) * s.amp * s.rise);
       const v = s.f.band * 0.7;
       l += v * (1 - s.pan) * 2;
@@ -248,11 +240,17 @@ class Fire implements Voice {
       s.amp *= s.decay;
       if (s.amp < 2e-4) s.on = false;
     }
-    this.left = l * FIRE_GAIN;
-    this.right = rr * FIRE_GAIN;
+    this.left = tame(l);
+    this.right = tame(rr);
   }
 }
-const FIRE_GAIN = 0.42;
+
+/** Rounds off the sharpest crackles: they must never startle a sleeper. */
+function tame(x: number): number {
+  const a = Math.abs(x);
+  if (a <= 0.25) return x;
+  return Math.sign(x) * (0.25 + 0.2 * Math.tanh((a - 0.25) / 0.2));
+}
 
 /** Night meadow: a few crickets chirping in their own rhythm. */
 class Crickets implements Voice {
@@ -384,46 +382,40 @@ class GreenNoise implements Voice {
 }
 
 /**
- * Room fan: an even motor hum with the blades beating through the air. The
- * hum has harmonics up to 1 kHz, so a phone speaker plays it too; filtered
- * noise alone was taken for the surf (Saša, 21.12.2026). Nothing drifts:
- * slow swells are what makes surf.
+ * A recording that plays round and round; silent until it is loaded. The file
+ * itself is prepared as a seamless loop (docs/ASSETS.md). Like any voice it
+ * stands still while its sound is off.
  */
-class Fan implements Voice {
+export class LoopVoice implements Voice {
   left = 0;
   right = 0;
-  private readonly r: () => number;
-  private readonly body = new Svf(520, 0.6);
-  private readonly side = [new Svf(900, 0.6), new Svf(900, 0.6)];
-  /** One turn of the shaft; four blades pass per turn. */
-  private turn = 0;
-  constructor(seed: number) { this.r = rng(seed); }
+  private pcm: Int16Array | null = null;
+  private cursor = 0;
+  get loaded(): boolean { return this.pcm !== null; }
+  load(pcm: Int16Array): void {
+    this.pcm = pcm;
+    this.cursor = 0;
+  }
   next(): void {
-    const r = this.r;
-    this.body.run(r() * 2 - 1);
-    this.side[0].run(r() * 2 - 1);
-    this.side[1].run(r() * 2 - 1);
-    this.turn += 27 / RATE;
-    if (this.turn >= 1) this.turn -= 1;
-    const w = 2 * Math.PI * this.turn;
-    let hum = 0;
-    for (let k = 0; k < FAN_HUM.length; k++) hum += FAN_HUM[k] * Math.sin(4 * (k + 1) * w + k * k);
-    // Each blade pushes a puff of air; one blade is slightly heavier.
-    const puff = (1 + 0.45 * Math.sin(4 * w)) * (1 + 0.12 * Math.sin(w));
-    const mid = this.body.low * 0.8 * puff + hum * (1 + 0.1 * Math.sin(w));
-    this.left = (mid + this.side[0].low * 0.22 * puff) * GAIN.fan;
-    this.right = (mid + this.side[1].low * 0.22 * puff) * GAIN.fan;
+    const pcm = this.pcm;
+    if (!pcm) return;
+    this.left = pcm[this.cursor] / 32768;
+    this.right = pcm[this.cursor + 1] / 32768;
+    this.cursor += 2;
+    if (this.cursor >= pcm.length) this.cursor = 0;
   }
 }
-/** 108 Hz and its harmonics. */
-const FAN_HUM = [0.09, 0.11, 0.09, 0.075, 0.055, 0.038, 0.025, 0.015, 0.009];
+
+/** Sources that play a recording, with its length in frames. The forest is P0's own. */
+export const LOOPS = { fan: 38 * RATE } as const;
+export type LoopId = keyof typeof LOOPS;
 
 /**
  * Loudness of the P4 voices. Matched by A-weighted level, not by plain power:
  * equal power would make white noise shout and brown noise vanish
  * (tests/noise.test.ts).
  */
-const GAIN = { white: 0.085, pink: 0.085, brown: 0.055, green: 0.5, fan: 0.6 };
+const GAIN = { white: 0.085, pink: 0.085, brown: 0.055, green: 0.5 };
 
 // Output gains of the P2 voices are calibrated so that each voice at its library start
 // level sits near P0 rain at 50 % (tests/sources.test.ts). Final levels need
@@ -435,7 +427,7 @@ export function createVoice(id: ExtraId, seed: number): Voice {
     case 'wind': return new Wind(seed);
     case 'fire': return new Fire(seed);
     case 'crickets': return new Crickets(seed);
-    case 'fan': return new Fan(seed);
+    case 'fan': return new LoopVoice();
     case 'white': return new WhiteNoise(seed);
     case 'pink': return new PinkNoise(seed);
     case 'brown': return new BrownNoise(seed);

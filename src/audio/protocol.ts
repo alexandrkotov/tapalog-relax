@@ -1,6 +1,6 @@
 // Messages between the main thread (AudioEngine) and the audio thread (worklet).
 import type { Plan } from './envelope.ts';
-import { SOURCE_IDS, type SourceId } from './sources.ts';
+import { SOURCE_IDS, type LoopId, type SourceId } from './sources.ts';
 
 /** Effective channel levels 0…1 (a muted or absent channel is sent as 0). */
 export type MixLevels = Record<SourceId, number>;
@@ -13,6 +13,7 @@ export type CoreState = 'idle' | 'playing' | 'pausing' | 'paused' | 'stopping' |
 
 export type ToWorklet =
   | { type: 'forest'; pcm: Int16Array }
+  | { type: 'loop'; source: LoopId; pcm: Int16Array }
   | { type: 'start'; runId: number; plan: Plan; mix: MixLevels; master: number; speed: number; balance: boolean }
   | { type: 'mix'; mix: MixLevels; glide?: number }
   | { type: 'balance'; on: boolean }

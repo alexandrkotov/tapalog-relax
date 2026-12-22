@@ -1,20 +1,21 @@
-// R52, R53: coloured noise and the fan, synthesised without files or loops.
+// R52, R53: coloured noise (synthesised, no loop), the fan (a recording) and the fire.
 import { describe, expect, test } from 'vitest';
 import { EngineCore, PEAK_CEILING } from '../src/audio/core.ts';
 import { makePlan } from '../src/audio/envelope.ts';
 import { RATE, seeded } from '../src/audio/nature.ts';
 import { silentMix, type MixLevels } from '../src/audio/protocol.ts';
-import { createVoice, SOURCES, type ExtraId, type SourceId } from '../src/audio/sources.ts';
+import { createVoice, LoopVoice, SOURCES, type ExtraId, type SourceId } from '../src/audio/sources.ts';
 import { cleanRecipe, mixOf } from '../src/model/recipe.ts';
 import { DICTS } from '../src/ui/i18n.ts';
-import { forest } from './helpers.ts';
-import { band, FFT, loudness, spectrum } from './spectrum.ts';
+import { fan, forest } from './helpers.ts';
+import { band, loudness, spectrum } from './spectrum.ts';
 
 const NOISES = ['white', 'pink', 'brown', 'green'] as const;
 const NEW = ['fan', ...NOISES] as const;
 
 function voice(id: ExtraId, seconds: number, seed = 42): [Float32Array, Float32Array] {
   const v = createVoice(id, seed), n = RATE * seconds;
+  if (v instanceof LoopVoice) v.load(fan());
   const l = new Float32Array(n), r = new Float32Array(n);
   for (let i = 0; i < n; i++) { v.next(); l[i] = v.left; r[i] = v.right; }
   return [l, r];
@@ -25,6 +26,7 @@ const octaves = (id: ExtraId) => {
 };
 const play = (mix: Partial<MixLevels>, balance = true) => {
   const c = new EngineCore(seeded(3), forest(), 11);
+  c.setLoop('fan', fan());
   c.start(1, makePlan(3600), { ...silentMix(), ...mix }, 1, 1, balance);
   const n = RATE * 30, l = new Float32Array(n), r = new Float32Array(n);
   c.render(l, r, RATE * 12);
@@ -53,7 +55,6 @@ describe('R52 · colour of the noise', () => {
     expect(d(2000)).toBeGreaterThan(d(8000));
   });
   test('no loop: later stretches do not repeat the first one, and the level holds', () => {
-    // The fan's motor is periodic by nature, its air is noise like these.
     for (const id of NOISES) {
       const [l] = voice(id, 60);
       const n = RATE * 2;
@@ -70,26 +71,25 @@ describe('R52 · colour of the noise', () => {
 });
 
 describe('R53 · fan', () => {
-  test('low and close to the centre', () => {
-    const [l, r] = voice('fan', 40);
-    const s = spectrum(l);
-    expect(band(s, 60, 1000)).toBeGreaterThan(band(s, 1000, 11000) + 6);
-    let lr = 0, ll = 0, rr = 0;
-    for (let i = 0; i < l.length; i++) { lr += l[i] * r[i]; ll += l[i] * l[i]; rr += r[i] * r[i]; }
-    expect(lr / Math.sqrt(ll * rr)).toBeGreaterThan(0.7);
+  test('the loop has no seam: the wrap is as smooth as any other place', () => {
+    const pcm = fan(), n = pcm.length / 2, w = RATE / 10;
+    const power = (at: number) => { let p = 0; for (let i = 0; i < w; i++) p += (pcm[2 * ((at + i) % n)] / 32768) ** 2; return 10 * Math.log10(p / w); };
+    expect(Math.abs(power(n - w / 2) - power(n / 2))).toBeLessThan(3);
+    let step = 0;
+    for (let i = 1; i < n; i++) step = Math.max(step, Math.abs(pcm[2 * i] - pcm[2 * i - 2]));
+    expect(Math.abs(pcm[0] - pcm[2 * n - 2])).toBeLessThanOrEqual(step);
+  });
+  test('without the recording the channel is silent and leaves the rest alone', () => {
+    const c = new EngineCore(seeded(3), null, 11);
+    c.start(1, makePlan(600), { ...silentMix(), fan: 1 }, 1);
+    const l = new Float32Array(RATE), r = new Float32Array(RATE);
+    c.render(l, r, RATE);
+    expect(l.every(x => x === 0)).toBe(true);
+    expect(() => c.setLoop('fan', new Int16Array(10))).toThrow(/length/);
   });
 });
 
 describe('heard on a phone speaker (iPhone, 21.12.2026)', () => {
-  test('fan: a motor hum above the noise, also at 300–600 Hz', () => {
-    const s = spectrum(voice('fan', 40)[0]);
-    for (const f of [216, 324, 432, 540]) {
-      const c = Math.round(f * FFT / RATE);
-      let tone = 0, near = 0;
-      for (let k = -2; k <= 2; k++) { tone += s[c + k]; near += s[c + k - 7]; }
-      expect(10 * Math.log10(tone / near), f + ' Hz').toBeGreaterThan(6);
-    }
-  });
   test('fan: no swells, unlike the surf', () => {
     const [l] = voice('fan', 40);
     const half = RATE / 2, lv: number[] = [];
@@ -120,7 +120,7 @@ describe('heard on a phone speaker (iPhone, 21.12.2026)', () => {
 });
 
 describe('levels', () => {
-  test('at the library level each is as loud as rain at 50 %, ±3 dB (A-weighted)', () => {
+  test('noises and the fan at the library level are as loud as rain at 50 %, ±3 dB (A-weighted)', () => {
     const rain = loudness(spectrum(play({ rain: 0.5 }).l));
     for (const id of NEW) {
       const x = loudness(spectrum(play({ [id]: SOURCES[id].start / 100 }).l)) - rain;
@@ -149,6 +149,7 @@ describe('recipes and texts', () => {
         expect(d[`note.${id}`]).not.toMatch(/CC0|Greenfield/);
       }
       expect(d['library.origin.forest']).toMatch(/CC0/);
+      expect(d['library.origin.fan']).toMatch(/CC0/);
     }
   });
 });
