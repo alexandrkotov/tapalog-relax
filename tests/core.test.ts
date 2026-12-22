@@ -190,6 +190,18 @@ describe('T06 · timer on the accelerated scale (R18–R21)', () => {
     const ticks = e.events.filter(x => x.type === 'tick');
     expect(ticks.map(x => Math.round(x.status.t))).toEqual([60, 120, 180]);
   });
+  test('all night (R54), clock ×480: a tick a minute, one end at 8:00:00, silence after', () => {
+    const e = engine();
+    e.core.start(1, makePlan(8 * 3600), P1_START, 1, 480);
+    e.run(56);
+    expect(e.core.status().envelope).toBe(1); // 7:28
+    e.run(4.1);
+    expect(e.events.filter(x => x.type === 'tick')).toHaveLength(479);
+    const ended = e.events.filter(x => x.type === 'ended');
+    expect(ended).toHaveLength(1);
+    expect(ended[0].status.t).toBeCloseTo(28800, 1);
+    e.run(2, l => { for (const x of l) expect(x).toBe(0); });
+  });
 });
 
 describe('T09 · extension in the fade with real DSP (R48)', () => {

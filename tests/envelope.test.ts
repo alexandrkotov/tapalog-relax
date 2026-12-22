@@ -46,6 +46,24 @@ describe('T06 · default 60-minute session', () => {
   });
 });
 
+describe('T06 · all night, 8 hours (R54)', () => {
+  const plan = makePlan(480 * MIN);
+  test('full level until 7:30:00, then 30 quiet minutes to silence at 8:00:00', () => {
+    expect(plan.fade).toBe(30 * MIN);
+    expect(gainAt(plan, 10)).toBe(1);
+    expect(gainAt(plan, 450 * MIN)).toBe(1);
+    expect(gainAt(plan, 465 * MIN)).toBeCloseTo(0.5, 10);
+    expect(gainAt(plan, 480 * MIN)).toBe(0);
+  });
+  test('+15 min works before the fade and inside it', () => {
+    expect(extendPlan(plan, 3600).end).toBe(495 * MIN);
+    const late = extendPlan(plan, 465 * MIN);
+    expect(late.end).toBe(495 * MIN);
+    expect(gainAt(late, 465 * MIN + 45)).toBeCloseTo(0.625, 10);
+    expect(gainAt(late, 495 * MIN)).toBe(0);
+  });
+});
+
 describe('T20 · three fade curves', () => {
   test('values at half and quarter of the fade', () => {
     expect(fadeCurve('uniform', 0.5)).toBeCloseTo(0.5, 10);

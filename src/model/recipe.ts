@@ -32,7 +32,9 @@ export interface Recipe {
   timer: TimerConfig;
 }
 
-export const DURATIONS = [5, 15, 30, 60, 90] as const;
+/** «All night» (R54): 8 hours; the automatic fade takes the last 30 minutes. */
+export const ALL_NIGHT = 480;
+export const DURATIONS = [5, 15, 30, 60, 90, ALL_NIGHT] as const;
 export const ATTACKS = [5, 10, 15, 30] as const;
 
 export function defaultTimer(): TimerConfig {

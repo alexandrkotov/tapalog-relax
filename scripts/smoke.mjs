@@ -98,7 +98,14 @@ async function run(name, mode) {
     }
 
     await go('timer');
+    // R54: eight hours, the last 30 min fading, a plain word about the battery.
+    await page.click('[data-act="minutes"][data-n="480"]');
+    const nightText = await page.textContent('#nightNote');
+    const ends = (await page.textContent('#fadeAt')) + ' ' + (await page.textContent('#endAt'));
+    step('«Всю ночь»: 8 hours, fade from 7:30, battery note', ends === '7:30:00 8:00:00' && nightText.includes('30 мин') && nightText.includes('батарея')
+      && (await page.textContent('#timerChip')) === 'Всю ночь' && (await page.textContent('#time')) === '8:00:00', ends);
     await page.click('[data-act="minutes"][data-n="5"]');
+    step('the battery note is only for the night', !(await page.$('#nightNote')));
     await page.click('.pbody [data-act="go"][data-to="player"].mint');
     await hideNotices();
     await page.click('#play');

@@ -5,7 +5,7 @@ import { AudioEngine, type OutputMode } from './audio/engine.ts';
 import { FADE_TYPES, fadeCurve, gainAt, type Plan } from './audio/envelope.ts';
 import { CATEGORIES, SOURCE_IDS, SOURCES, type Category, type SourceId } from './audio/sources.ts';
 import { builtinId, Collection } from './model/collection.ts';
-import { ATTACKS, audible, DURATIONS, mixOf, type Recipe } from './model/recipe.ts';
+import { ALL_NIGHT, ATTACKS, audible, DURATIONS, mixOf, type Recipe } from './model/recipe.ts';
 import { IdbRepository, MemoryRepository, type Repository } from './model/repository.ts';
 import { quickExample } from './model/scenes.ts';
 import { cleanSettings, CLOCK_COLORS, CLOCK_STEPS, clockPercent, detectLang, GESTURES, LANGS, NIGHT_AFTER, NIGHT_MODES, SETTINGS_META, type AppSettings, type Gesture, type NightAfter, type NightMode } from './model/settings.ts';
@@ -463,7 +463,7 @@ function playerHtml(): string {
     <p class="sub" id="sub"></p>
    </section>
    ${fav ? `<div class="center">${favChip(fav)}</div>` : ''}
-   <div class="center"><button class="chip" data-act="go" data-to="timer">${icon('clock')} <span id="timerChip">${t('player.minutes', { n: chipMinutes() })}</span></button></div>
+   <div class="center"><button class="chip" data-act="go" data-to="timer">${icon('clock')} <span id="timerChip">${lengthText(chipMinutes())}</span></button></div>
    <div class="transport">
     <button class="icon round" data-act="prev" aria-label="${t('player.prev')}">${icon('back')}</button>
     <button class="play" id="play" data-act="play"></button>
@@ -536,8 +536,9 @@ function timerHtml(): string {
   const r = current(), tm = r.timer, locked = session.active;
   const auto = Math.min(30, tm.minutes / 2);
   const fades = [1, 3, 5, 10, 15, 20, 30, 45].filter(x => x < tm.minutes);
-  return `<div class="glass"><p class="mini">${t('timer.duration')}</p><div class="seg">${DURATIONS.map(m =>
-      `<button data-act="minutes" data-n="${m}" aria-pressed="${tm.minutes === m}" ${locked ? 'disabled' : ''}>${t('player.minutes', { n: m })}</button>`).join('')}</div></div>
+  return `<div class="glass"><p class="mini">${t('timer.duration')}</p><div class="seg thirds">${DURATIONS.map(m =>
+      `<button data-act="minutes" data-n="${m}" aria-pressed="${tm.minutes === m}" ${locked ? 'disabled' : ''}>${lengthText(m)}</button>`).join('')}</div>
+     ${tm.minutes === ALL_NIGHT ? `<div class="nightnote" id="nightNote"><b>${t('timer.nightTitle')}</b><p class="mini">${t('timer.nightNote', { n: Math.round(planFor(tm).fade / 60) })}</p></div>` : ''}</div>
     <div class="glass">
      <label class="field">${t('timer.attack')}<select id="attack" ${locked ? 'disabled' : ''}>${ATTACKS.map(s =>
       `<option value="${s}" ${tm.attack === s ? 'selected' : ''}>${t('timer.sec', { n: s })}</option>`).join('')}</select></label>
@@ -679,6 +680,9 @@ function renderBadge(): void {
 // ---------- live parts (time, state, buttons) ----------
 /** During a session the chip shows that session's timer (with +15), not the open composition's. */
 const chipMinutes = (): number => (session.active && session.plan ? Math.round(session.plan.end / 60) : current().timer.minutes);
+/** «60 min», «All night», and «8 h 15 min» once the night was extended. */
+const lengthText = (n: number): string => n < ALL_NIGHT ? t('player.minutes', { n }) : n === ALL_NIGHT ? t('timer.allNight')
+  : t('player.hours', { h: Math.floor(n / 60), n: n % 60 });
 const sessionPlan = (): Plan => (session.plan && (session.active || session.state === 'ended') ? session.plan : planFor(current().timer));
 
 function live(): void {
@@ -690,7 +694,7 @@ function live(): void {
   const time = root.querySelector('#time');
   if (time) time.textContent = session.active ? clock(Math.max(0, plan.end - tNow)) : st === 'ended' ? '0:00' : clock(plan.end);
   const chip = root.querySelector('#timerChip');
-  if (chip) chip.textContent = t('player.minutes', { n: chipMinutes() });
+  if (chip) chip.textContent = lengthText(chipMinutes());
   const play = root.querySelector<HTMLButtonElement>('#play');
   if (play) {
     const label = st === 'playing' ? t('player.pause') : st === 'paused' || st === 'interrupted' ? t('player.resume') : t('player.play');
@@ -743,7 +747,11 @@ function renderGraph(g: Element, plan: Plan, tNow: number): void {
     g.innerHTML = `<line class="axis" x1="0" y1="60.5" x2="300" y2="60.5"/><path class="area" d="${d}L300 60L0 60Z"/><path class="curve" d="${d}"/><line class="pos" id="pos" x1="0" x2="0" y1="0" y2="64"/>`;
     const fadeStart = plan.ext ? plan.ext.at : plan.end - plan.fade;
     const fa = root.querySelector('#fadeAt'), ea = root.querySelector('#endAt');
-    if (fa) fa.textContent = clock(fadeStart);
+    if (fa) {
+      fa.textContent = clock(fadeStart);
+      // A late fade is labelled near its place, not in the middle.
+      (fa as HTMLElement).style.margin = fadeStart / plan.end > 0.75 ? '0 12px 0 auto' : '';
+    }
     if (ea) ea.textContent = clock(plan.end);
   }
   const x = Math.min(300, tNow / plan.end * 300).toFixed(1);
