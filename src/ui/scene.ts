@@ -69,7 +69,7 @@ const SKY: readonly SceneId[] = ['lake', 'ocean', 'meadow'];
 const MIST: Record<Time, string> = { morning: '#c9c3c2', day: '#c3ccd1', evening: '#7d6f80', night: '#2b3d51' };
 const DULL = { clear: 0, clouds: 0.6, rain: 0.8, snow: 0.6, fog: 0.8 } as const;
 /** Colour of the hour, multiplied into the picture taken by day. */
-const HOUR: Partial<Record<Time, string>> = { morning: 'linear-gradient(#f0dcd6,#ffe6cf 42%,#ecdcd2)', evening: 'linear-gradient(#a48fb8,#ffb88f 40%,#b48f98)' };
+const HOUR: Partial<Record<Time, string>> = { morning: 'linear-gradient(#f0dcd6,#ffe6cf 42%,#ecdcd2)', evening: 'linear-gradient(#b7a2ca,#ffc79c 40%,#c4a0a4)' };
 const LEAVES: Partial<Record<Season, string[]>> = { spring: ['#f0d3dc'], autumn: ['#c9862f', '#a9501f', '#a87a2a'] };
 
 /** The picture sways slowly; by the wall clock, so that two layers that melt into each other stay in step. */

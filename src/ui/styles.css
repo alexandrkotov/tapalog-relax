@@ -26,7 +26,7 @@ a{color:#8cdbd3}
 .stage{position:absolute;left:50%;top:50%;height:max(100%,100vw*844/390);height:max(100cqh,100cqw*844/390);aspect-ratio:390/844;transform:translate(-50%,-50%);overflow:hidden;contain:strict}
 .world,.photo,.lay,.lay>svg,.glow{position:absolute;inset:0;width:100%;height:100%;display:block}
 .photo{background-size:cover;background-position:center}
-.photo.dusk{opacity:.45}
+.photo.dusk{opacity:.4}
 .world{animation:sway 60s ease-in-out var(--at) infinite alternate}
 .rain{inset:-260px 0 0 0;width:calc(100% + 40px);height:auto;background-size:130px 260px;animation:rain 1.5s linear infinite;opacity:.75}
 .rain.far{background-size:97.5px 195px;animation:rainfar 2.1s linear infinite;opacity:.45}
@@ -34,8 +34,9 @@ a{color:#8cdbd3}
 .snow.far{background-size:120px 120px;animation:snowfar 15s linear infinite;opacity:.6}
 .haze{position:absolute;inset:0 -40% 45% -40%;background:radial-gradient(45% 40% at 25% 30%,var(--t),#0000),radial-gradient(50% 45% at 75% 22%,var(--t),#0000);animation:fog 60s ease-in-out infinite alternate}
 .haze.fast{animation-duration:22s}
-.fog{inset:38% -40% 8% -40%;width:auto;height:auto;background:radial-gradient(50% 42% at 30% 50%,var(--t),#0000),radial-gradient(48% 36% at 72% 40%,var(--t),#0000);opacity:.75;animation:fog 46s ease-in-out infinite alternate}
-.fog.two{inset:52% -40% -6% -40%;opacity:.6;animation-duration:61s;animation-direction:alternate-reverse}
+/* Fog lies on the far bank, not under the timer. */
+.fog{inset:24% -40% 34% -40%;width:auto;height:auto;background:radial-gradient(50% 42% at 30% 50%,var(--t),#0000),radial-gradient(48% 36% at 72% 40%,var(--t),#0000);opacity:.7;animation:fog 46s ease-in-out infinite alternate}
+.fog.two{inset:40% -40% 14% -40%;opacity:.38;animation-duration:61s;animation-direction:alternate-reverse}
 .flock{position:absolute;left:-24%;top:15%;width:90px;height:30px;animation:flock 52s linear infinite}
 .flock i{position:absolute;width:15px;height:6px}.flock svg{display:block;width:100%;animation:flap 1.1s ease-in-out infinite alternate}
 .flock i:nth-child(2) svg{animation-duration:1.3s}
