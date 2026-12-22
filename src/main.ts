@@ -104,8 +104,19 @@ function fitScreen(): { inner: number; screen: number; short: boolean } {
 
 async function boot(): Promise<void> {
   journal.add('app-open', { build: BUILD, speed, online: navigator.onLine, ...deviceFacts() });
-  journal.add('viewport', fitScreen());
-  addEventListener('resize', () => { fitScreen(); });
+  let fit = fitScreen();
+  journal.add('viewport', fit);
+  // iOS may shorten the window after the start without a resize event (seen on
+  // the iPhone, 21.12.2026: no fade at the edge), so its size is watched too.
+  const refit = () => {
+    const now = fitScreen();
+    if (now.inner !== fit.inner || now.short !== fit.short) journal.add('viewport', now);
+    fit = now;
+  };
+  addEventListener('resize', refit);
+  addEventListener('pageshow', refit);
+  document.addEventListener('visibilitychange', refit);
+  new ResizeObserver(refit).observe(document.querySelector('main')!);
   const repo = await openRepository();
   col = await Collection.open(repo, (error, what) => {
     journal.add('write-error', { what, message: String(error) });

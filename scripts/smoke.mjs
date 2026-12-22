@@ -298,7 +298,10 @@ async function run(name, mode) {
 async function standalone(name) {
   const browser = await engines[name].launch();
   const context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 879 }, screen: { width: 428, height: 926 } });
-  await context.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'standalone', { value: true });
+    Object.defineProperty(screen, 'height', { value: 926 }); // stays when the test resizes the window
+  });
   const page = await context.newPage();
   await page.goto(base);
   await page.waitForSelector('.view[data-screen="gallery"]');
@@ -308,6 +311,22 @@ async function standalone(name) {
     fade: getComputedStyle(document.querySelector('main'), '::after').content !== 'none',
   }));
   const v = await page.evaluate(() => JSON.parse(localStorage.getItem('tr.journal.v1') || '[]').find(e => e.ev === 'viewport')?.data);
+  // The window may get short only after the start; an open panel gives the strip its own colour.
+  const short = () => page.evaluate(() => document.documentElement.classList.contains('short-window'));
+  await page.setViewportSize({ width: 428, height: 926 });
+  await page.waitForTimeout(200);
+  const full = await short();
+  await page.setViewportSize({ width: 428, height: 879 });
+  await page.waitForTimeout(200);
+  const again = await short();
+  await page.click('[data-act="open"]');
+  await page.click('.dock [data-to="mixer"]');
+  await page.waitForTimeout(450);
+  const edge = await page.evaluate(() => [getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.querySelector('.panel')).backgroundColor]);
+  await page.screenshot({ path: 'test-results/short-panel.png' });
+  const follows = !full && again && edge[0] === edge[1];
+  results.push({ label: name + '/standalone', s: 'window shortened later is noticed; the strip takes the colour of an open panel', ok: follows });
+  console.log((follows ? 'ok  ' : 'FAIL') + ' ' + name + '/standalone · window shortened later is noticed; the strip takes the colour of an open panel · ' + edge.join(' / '));
   const ok = r.h === 879 && r.open <= 879 && r.fade && v?.short === true;
   results.push({ label: name + '/standalone', s: 'short home-screen window: app fits it, edge fades', ok });
   console.log((ok ? 'ok  ' : 'FAIL') + ' ' + name + '/standalone · short home-screen window: app fits it, edge fades · main ' + r.h + ', «Open» bottom ' + Math.round(r.open) + ', fade ' + r.fade);
