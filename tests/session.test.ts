@@ -91,6 +91,18 @@ describe('Session transport', () => {
     expect(engine.calls.filter(c => c.startsWith('unlock')).at(-1)).toBe('unlock-fresh');
     expect(journal.all().filter(e => e.ev === 'context-renewed').map(e => e.data)).toEqual([{ runId: 2 }]);
   });
+  test('after a stop it can be as if nothing had played; a running session cannot (R57)', async () => {
+    const s = make();
+    await s.toggle();
+    s.clear();
+    expect(s.state).toBe('playing');
+    s.stop(); s.clear();
+    expect([s.state, s.endReason, s.active]).toEqual(['ready', null, false]);
+    s.handle({ type: 'stopped', status: status(1, 3), wall: 0 });
+    expect(s.state).toBe('ready');
+    await s.toggle();
+    expect([s.state, engine.started.length]).toEqual(['playing', 2]);
+  });
   test('a silent mix does not start', async () => {
     settings.mix = silentMix();
     const s = make();

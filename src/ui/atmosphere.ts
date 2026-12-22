@@ -4,29 +4,17 @@
 
 import { SOURCE_IDS, type SourceId } from '../audio/sources.ts';
 import { compose, KINDS, MadeHistory, setTaste, tasteOf, usedBy, type Kind, type Preferences, type Taste } from '../model/composer.ts';
-import type { Recipe, TimerConfig } from '../model/recipe.ts';
-import type { SessionState } from '../session/session.ts';
+import type { Recipe } from '../model/recipe.ts';
+import { Trial, type TrialHost } from '../session/trial.ts';
 import { icon, sourceIcon, sourceTint } from './art.ts';
 import { escape } from './dom.ts';
 import { lang, sourceName, sourceNote, t, type MessageKey } from './i18n.ts';
 
-/** The fade-in of a mix that is only listened to, seconds. */
-const TRY_ATTACK = 2;
-
-export interface AtmosphereHost {
+export interface AtmosphereHost extends TrialHost {
   stored(): unknown;
   store(history: { kind: Kind; list: unknown[]; at: number }): void;
   preferences(): Preferences;
   setPreferences(p: Preferences): void;
-  /** The timer of the open composition: a made-up mix takes it over. */
-  timer(): TimerConfig;
-  state(): SessionState;
-  /** Play or pause, straight from the tap. */
-  toggle(): void;
-  pause(): void;
-  stop(): void;
-  /** What plays has changed. */
-  apply(glide: boolean): void;
   has(id: string): boolean;
   /** Into the collection; returns the id. */
   save(name: string, recipe: Recipe): string;
@@ -39,7 +27,6 @@ export interface AtmosphereHost {
   sound(id: SourceId): void;
 }
 
-const ACTIVE: readonly SessionState[] = ['preparing', 'playing', 'paused', 'interrupted'];
 const ICONS: Record<Kind, [() => string, string]> = {
   calm: [() => icon('moon'), '#a9c8f2'], cozy: [() => sourceIcon('fire'), sourceTint('fire')],
   alive: [() => sourceIcon('birds'), sourceTint('birds')], any: [() => icon('sparks'), '#bcf4d6'],
@@ -54,51 +41,27 @@ export class Atmosphere {
   private history = new MadeHistory();
   /** The exclusions leave nothing to choose from. */
   private empty = false;
-  /** The mix that is listened to now, and what was there before it. */
-  private trial: { recipe: Recipe; before: 'silence' | 'paused' | 'playing' } | null = null;
+  private readonly trial: Trial;
 
-  constructor(private readonly host: AtmosphereHost, private readonly random: () => number = Math.random) {}
+  constructor(private readonly host: AtmosphereHost, private readonly random: () => number = Math.random) { this.trial = new Trial(host); }
 
   load(): void { this.history = new MadeHistory(this.host.stored()); }
 
   /** What plays instead of the open composition. */
-  get playing(): Recipe | null { return this.trial?.recipe ?? null; }
+  get playing(): Recipe | null { return this.trial.recipe; }
   /** The mix on the screen, heard or not. */
   get shown(): Recipe | undefined { return this.empty ? undefined : this.history.now?.recipe; }
-
-  private get active(): boolean { return ACTIVE.includes(this.host.state()); }
 
   /** The screen opens: there is always something to look at. */
   enter(): void { if (this.empty || !this.history.now) this.make(); }
 
   /** The screen closes: what was before comes back. */
-  leave(): void {
-    const was = this.trial;
-    if (!was) return;
-    if (!this.active) { this.trial = null; return; }
-    if (was.before === 'silence') { this.host.stop(); this.trial = null; return; }
-    if (was.before === 'paused') this.host.pause();
-    this.trial = null;
-    this.host.apply(true);
-  }
-
+  leave(): void { this.trial.leave(); }
   /** Another composition was opened: it takes over as it is. */
-  forget(): void { this.trial = null; }
+  forget(): void { this.trial.forget(); }
+  sessionChanged(): void { this.trial.sessionChanged(); }
 
-  /** The session has ended by itself or could not start. */
-  sessionChanged(): void { if (this.trial && !this.active) this.trial = null; }
-
-  private withTimer(r: Recipe): Recipe {
-    const timer = this.host.timer();
-    return { ...r, timer: { ...timer, attack: Math.min(timer.attack, TRY_ATTACK) } };
-  }
-
-  private follow(): void {
-    const now = this.history.now;
-    if (!this.trial || !now) return;
-    this.trial.recipe = this.withTimer(now.recipe);
-    this.host.apply(true);
-  }
+  private follow(): void { if (this.history.now) this.trial.follow(this.history.now.recipe); }
 
   private keep(): void {
     const { kind, list, at } = this.history;
@@ -120,11 +83,8 @@ export class Atmosphere {
   private play(): void {
     const now = this.history.now;
     if (!now) return;
-    if (this.trial && this.active) { this.host.toggle(); return; }
-    const state = this.host.state();
-    this.trial = { recipe: this.withTimer(now.recipe), before: !this.active ? 'silence' : state === 'paused' || state === 'interrupted' ? 'paused' : 'playing' };
-    if (this.active) this.host.apply(true);
-    if (state !== 'playing' && state !== 'preparing') this.host.toggle();
+    if (this.trial.recipe) this.host.toggle();
+    else this.trial.play(now.recipe);
   }
 
   /** The composition made from the mix on the screen; made when it is not there yet. */
@@ -176,7 +136,7 @@ export class Atmosphere {
       return `${start}<section class="made glass none" role="status"><h3>${t('atm.none')}</h3><p class="mini">${t('atm.noneNote', { names: listOf(out.map(id => sourceName(id).toLocaleLowerCase(lang()))) })}</p>
        <button class="mint" data-atm="restore">${t('atm.restore')}</button><button data-act="go" data-to="taste">${t('atm.choose')}</button></section>${prefs}`;
     }
-    const on = !!this.trial && (state === 'playing' || state === 'preparing');
+    const on = this.trial.sounding;
     const kept = !!m.saved && this.host.has(m.saved);
     return `${start}<section class="made"><div class="pic">${this.host.picture(m.recipe.scene)}</div>
       <div class="made-top"><h3 id="madeName" aria-live="polite">${escape(mixName(m.recipe))}</h3><button class="play" data-atm="play" aria-label="${t(on ? 'player.pause' : 'player.play')}" ${state === 'preparing' ? 'disabled' : ''}>${icon(on ? 'pause' : 'play', !on)}</button></div>

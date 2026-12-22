@@ -18,9 +18,12 @@ import { Journal } from './platform/journal.ts';
 import { setupOffline, type BuildManifest, type OfflineControl, type OfflineState } from './platform/offline.ts';
 import { deviceFacts, setNowPlaying, standalone, watchPlatform } from './platform/platform.ts';
 import { planFor, Session, type SessionInput } from './session/session.ts';
+import type { TrialHost } from './session/trial.ts';
 import { ScreenKeeper } from './platform/wakelock.ts';
 import { SoundMap } from './ui/map.ts';
 import { Atmosphere, tasteMark } from './ui/atmosphere.ts';
+import { Catalog, itemName } from './ui/catalog.ts';
+import { addFrom, madeFrom } from './model/catalog.ts';
 import { tasteOf, type Taste } from './model/composer.ts';
 import { cleanPlace, defaultPlace } from './audio/space.ts';
 import { clockText, digitOpacity, NightClock } from './ui/night.ts';
@@ -84,7 +87,7 @@ const nameOf = (id: string): string => {
   return c ? (c.builtin ? sceneName(c.builtin) : c.name ?? '…') : '…';
 };
 const input = (): SessionInput => {
-  const r = atmosphere.playing ?? (comparing ? col.original(currentId) : current());
+  const r = atmosphere.playing ?? catalog.playing ?? (comparing ? col.original(currentId) : current());
   return { mix: mixOf(r), gaps: gapsOf(r), dynamics: r.dynamics, places: placesOf(r), master: settings.master, timer: r.timer, balance: settings.balance, autoResume: settings.resumeAfterCall };
 };
 const saveSettings = () => col.putMeta(SETTINGS_META, settings);
@@ -194,6 +197,7 @@ async function boot(): Promise<void> {
     if (session.state !== prevState) {
       prevState = session.state;
       atmosphere.sessionChanged();
+      catalog.sessionChanged();
       // Play came from the lock screen: the preview makes room.
       if (session.active) ownScreen.halt();
       if (session.state !== 'playing' && comparing) stopCompare();
@@ -276,6 +280,7 @@ function go(next: Screen): void {
   if (next === 'gallery') galleryPick = currentId;
   if (next === 'atmosphere') atmosphere.enter();
   else if (next !== 'taste') atmosphere.leave();
+  if (next !== 'collection') catalog.leave();
   if (next === 'own') ownScreen.enter();
   if (screen === 'player' || screen === 'mixer') backTo = screen;
   screen = next;
@@ -289,6 +294,7 @@ function switchTo(id: string, play = false): void {
   if (!col.has(id)) return;
   if (comparing) stopCompare();
   atmosphere.forget();
+  catalog.forget();
   const changed = id !== currentId;
   currentId = id;
   settings.current = id;
@@ -382,34 +388,63 @@ const map = new SoundMap(root, {
   seconds: n => t('timer.sec', { n }),
 });
 
-// ---------- «Create an atmosphere» (R39–R41) ----------
-const atmosphere = new Atmosphere({
-  stored: () => col.meta[MADE_META],
-  store: history => col.putMeta(MADE_META, history),
-  preferences: () => settings.sounds,
-  setPreferences: p => { settings.sounds = p; saveSettings(); },
+// ---------- listening before keeping ----------
+const trialHost: TrialHost = {
   timer: () => current().timer,
   state: () => session.state,
   toggle: () => { buzz(); void session.toggle(); },
   pause: () => session.pause('user'),
-  stop: () => session.stop(),
+  stop: fade => { session.stop(fade); session.clear(); },
   apply: glide => apply(glide),
+};
+/** A name that is not in the collection yet: «Rain 2». */
+function freeName(name: string): string {
+  const taken = new Set(col.list().map(c => nameOf(c.id)));
+  let free = name;
+  for (let n = 2; taken.has(free); n++) free = `${name} ${n}`;
+  return free;
+}
+function openInPlayer(id: string): void { switchTo(id); screen = 'player'; render(); root.querySelector('.view')?.scrollTo(0, 0); }
+
+// ---------- «Create an atmosphere» (R39–R41) ----------
+const atmosphere = new Atmosphere({
+  ...trialHost,
+  stored: () => col.meta[MADE_META],
+  store: history => col.putMeta(MADE_META, history),
+  preferences: () => settings.sounds,
+  setPreferences: p => { settings.sounds = p; saveSettings(); },
   has: id => col.has(id),
   save: (name, recipe) => {
     // Two mixes of the same sounds stay apart in the collection.
-    const taken = new Set(col.list().map(c => nameOf(c.id)));
-    let free = name;
-    for (let n = 2; taken.has(free); n++) free = `${name} ${n}`;
-    const c = col.create(free, recipe);
+    const free = freeName(name), c = col.create(free, recipe);
     journal.add('atmosphere-save', { id: c.id });
     notice(t('notice.savedNew', { name: free }));
     return c.id;
   },
-  open: id => { switchTo(id); screen = 'player'; render(); root.querySelector('.view')?.scrollTo(0, 0); },
+  open: openInPlayer,
   journal: (event, data) => journal.add(event, data),
   render: () => render(),
   picture: scene => still(scene),
   sound: id => soundSheet(id),
+});
+
+// ---------- catalog (R13, R57) ----------
+const catalog = new Catalog({
+  ...trialHost,
+  season: () => envNow().season,
+  made: it => madeFrom(col, it, itemName(it)),
+  add: it => {
+    const name = freeName(itemName(it)), id = addFrom(col, it, name);
+    journal.add('catalog-add', { item: it.id, id });
+    notice(t('share.added', { name }));
+  },
+  open: openInPlayer,
+  length: n => lengthText(n),
+  sheet: (title, body, bind) => sheet(title, body, bind),
+  closeSheet: () => closeSheet(),
+  journal: (event, data) => journal.add(event, data),
+  render: () => render(),
+  speed,
 });
 
 /** R41: a sound's preferences and where it comes from. */
@@ -514,14 +549,18 @@ function render(): void {
   const v = root.querySelector<HTMLElement>('.view') ?? root.appendChild(h('div', { class: 'view' }));
   v.setAttribute('data-screen', base);
   v.className = 'view ' + (base === 'player' ? 'clear' : 'dim');
+  // Redrawing must not throw a keyboard user off the control in hand.
+  const a = document.activeElement as HTMLElement | null, held = a && v.contains(a) && a.tagName === 'BUTTON' && a.matches(':focus-visible') ? controlKey(a) : '';
   v.innerHTML = view;
   v.scrollTop = keep;
+  if (held) v.querySelector<HTMLElement>(held)?.focus({ preventScroll: true });
   renderPanel();
+  catalog.paint();
   if (screen === 'settings') paintPreview();
   live();
   if (audible(recipe)) document.querySelector('#toasts [data-key="silent"]')?.remove();
-  const tried = atmosphere.playing;
-  if (tried) setNowPlaying(t('atm.title'), layersText(tried));
+  const tried = atmosphere.playing ?? catalog.playing;
+  if (tried) setNowPlaying(catalog.title || t('atm.title'), layersText(tried));
   else setNowPlaying(nameOf(currentId), layersText(recipe) || 'Tapalog Relax');
 }
 
@@ -869,7 +908,7 @@ function collectionHtml(): string {
   const all = col.list();
   return head(t('collection.title')) +
     `<div class="seg" role="tablist">${(['mine', 'catalog'] as const).map(k => `<button role="tab" data-act="ctab" data-tab="${k}" aria-pressed="${collectionTab === k}">${t(k === 'mine' ? 'collection.mine' : 'collection.catalog')}</button>`).join('')}</div>` +
-    (collectionTab === 'catalog' ? `<p class="glass mini">${t('collection.catalogSoon')}</p>` :
+    (collectionTab === 'catalog' ? catalog.html() :
       `<button class="entry" data-act="go" data-to="atmosphere">${icon('sparks')}<span><b>${t('atm.title')}</b><span class="mini">${t('atm.sub')}</span></span>${icon('next')}</button>
       <div class="tiles">${all.map(c => `<div class="tilewrap">${tile(c.id, c.id === currentId, 'openc')}
         <button class="icon tilemore" data-act="more" data-id="${escape(c.id)}" aria-label="${t('collection.more')}: ${escape(nameOf(c.id))}">${icon('more')}</button></div>`).join('')}</div>
@@ -1158,7 +1197,7 @@ function moreSheet(id: string): void {
 
 // ---------- events (delegated) ----------
 root.addEventListener('click', e => {
-  if (col && (ownScreen.click(e.target as Element) || map.click(e.target as Element) || atmosphere.click(e.target as Element))) return;
+  if (col && (ownScreen.click(e.target as Element) || map.click(e.target as Element) || atmosphere.click(e.target as Element) || catalog.click(e.target as Element))) return;
   const el = (e.target as Element).closest<HTMLElement>('[data-act]');
   if (!el || (el as HTMLButtonElement).disabled || !col) return;
   const d = el.dataset;
@@ -1206,7 +1245,7 @@ root.addEventListener('click', e => {
     case 'nature': edit(r => { r.timer.nature = !r.timer.nature; }); journal.add('nature', { on: current().timer.nature }); render(); break;
     case 'dynamics': edit(r => { r.dynamics = d.kind as Dynamics; }); journal.add('dynamics', { kind: d.kind }); render(); break;
     case 'fadeType': edit(r => { r.timer.fadeType = d.type as Recipe['timer']['fadeType']; }); render(); break;
-    case 'ctab': collectionTab = d.tab as 'mine' | 'catalog'; render(); break;
+    case 'ctab': catalog.leave(); collectionTab = d.tab as 'mine' | 'catalog'; render(); root.querySelector('.view')?.scrollTo(0, 0); break;
     case 'openc': switchTo(d.id!); screen = 'player'; render(); break;
     case 'more': moreSheet(d.id!); break;
     case 'lang': {

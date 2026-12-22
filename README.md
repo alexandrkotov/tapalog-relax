@@ -8,6 +8,8 @@ Backup: the user's compositions, changed scenes, unsaved changes and settings in
 
 Own sounds: recorded with the microphone (asked for only by a tap on «Record») or taken from a file, trimmed to three minutes at most, made into a seamless loop and levelled with the built-in sounds (`src/audio/own.ts`). They stay in a database of their own on the phone (`src/model/own.ts`), never get into links or QR codes, and go into a backup only when the user ticks it: the first line of the file is then the JSON, the samples follow.
 
+Catalog: 18 ready-made compositions of the built-in sounds on three shelves, for the night, for a child, for work (`src/model/catalog.ts`). Nothing is downloaded. Each can be listened to for half a minute and added to the collection; what played before comes back (`src/session/trial.ts`).
+
 Sharing: a link, a QR code or a file with one composition (`src/model/share.ts`). The whole recipe is after `#` in the link, which browsers do not send to a server. The receiver sees what is inside first; nothing plays by itself. The QR encoder is the `qrcode` package (MIT), loaded only when the code is shown.
 
 ## P4 living scenes

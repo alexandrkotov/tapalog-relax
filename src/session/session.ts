@@ -233,6 +233,14 @@ export class Session {
     if (wasPreparing) void this.engine.idle();
   }
 
+  /** After listening to something else there is no ended session to speak of. */
+  clear(): void {
+    if (this.state !== 'ended') return;
+    this.endReason = null;
+    this.status = null;
+    this.set('ready');
+  }
+
   extend(): void {
     if (this.state !== 'playing' && this.state !== 'paused' && this.state !== 'interrupted') return;
     this.engine.extend();

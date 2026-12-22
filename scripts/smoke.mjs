@@ -1035,15 +1035,99 @@ async function shareSmoke(name) {
   }
 }
 
-const scenarios = { backup: backupSmoke, share: shareSmoke, own: ownSmoke, scene: sceneSmoke, map: mapSmoke, night: nightSmoke, atmosphere: atmosphereSmoke };
+/** The catalog (R13, R57, T04, T19): listened to, added, opened, without a network. */
+async function catalogSmoke(name) {
+  const browser = await engines[name].launch(name === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {});
+  const context = await browser.newContext({ locale: 'ru-RU', viewport: { width: 428, height: 879 }, hasTouch: true });
+  const label = name + '/catalog', errors = [], asked = [];
+  const step = (s, ok, info = '') => { results.push({ label, s, ok, info }); console.log((ok ? 'ok  ' : 'FAIL') + ' ' + label + ' · ' + s + (info ? ' · ' + info : '')); };
+  const page = await context.newPage();
+  page.on('pageerror', e => errors.push(String(e)));
+  const events = async ev => (await journal(page)).filter(e => e.ev === ev);
+  const cards = () => page.$$eval('.cat-card', n => n.length);
+  const on = () => page.$$eval('.cat-card.on .cat-try', n => n.map(b => b.dataset.value).join());
+  const open = async () => { await page.click('.view [data-to="collection"]'); await page.click('[data-act="ctab"][data-tab="catalog"]'); };
+  try {
+    // Six times faster: half a minute of listening is five seconds.
+    await page.goto(base + '?speed=6');
+    await page.click('[data-act="open"]');
+    page.on('request', r => { if (!r.url().startsWith(base) && !/^(data|blob):/.test(r.url())) asked.push(r.url()); });
+    await open();
+    const few = await cards();
+    for (const s of ['night', 'child', 'work']) await page.click(`[data-cat-act="shelf"][data-value="${s}"]`);
+    step('three shelves by two, all eighteen when opened', few === 6 && (await cards()) === 18 && (await page.$eval('.view', v => v.scrollWidth <= v.clientWidth)), few + ' → ' + (await cards()));
+    await page.click('[data-cat-act="listen"][data-value="embers"]');
+    await page.waitForFunction(() => document.querySelector('.cat-card.on'), null, { timeout: 20000 });
+    const mix = (await events('start')).at(-1).data.mix;
+    step('listening: the item sounds, not the open composition', (await on()) === 'embers' && Object.keys(mix).sort().join() === 'brown,fire', JSON.stringify(mix));
+    await page.click('[data-cat-act="listen"][data-value="rain"]');
+    step('another one takes over', (await on()) === 'rain');
+    await page.waitForFunction(() => !document.querySelector('.cat-card.on'), null, { timeout: 15000 });
+    step('half a minute later it stops by itself', (await events('stop')).length === 1 && (await events('start')).length === 1);
+    await page.click('[data-cat-act="show"][data-value="meadow"]');
+    const sheet = await page.textContent('.sheet');
+    step('the sheet: what is heard, the sounds and the length', sheet.includes('редкая сова') && sheet.includes('Сверчки') && sheet.includes('Всю ночь'), sheet.replace(/\s+/g, ' ').slice(0, 90));
+    await page.click('#catListen');
+    await page.waitForFunction(() => document.querySelector('#catListen').textContent === 'Стоп', null, { timeout: 20000 });
+    await page.click('#catOk');
+    const kept = await on();
+    await page.click('[data-act="ctab"][data-tab="mine"]');
+    step('added while it sounds; leaving the catalog stops it', kept === 'meadow' && (await events('stop')).length === 2 && (await page.$$eval('.tile-name', n => n.map(x => x.textContent.trim()))).includes('Ночь на лугу'));
+    await page.click('[data-act="ctab"][data-tab="catalog"]');
+    await page.click('[data-cat-act="show"][data-value="meadow"]');
+    const again = await page.textContent('#catOk');
+    await page.click('#catListen');
+    await page.waitForFunction(() => document.querySelector('#catListen')?.textContent === 'Стоп', null, { timeout: 20000 });
+    await page.click('#catOk');
+    await page.waitForSelector('.view[data-screen="player"]');
+    step('the second time it is opened, silent, with its own eight hours', again === 'Открыть' && (await page.textContent('.hero .title')).trim() === 'Ночь на лугу'
+      && (await events('stop')).length === 3 && (await events('catalog-add')).length === 1 && (await page.textContent('#time')).startsWith('8:00'), (await page.textContent('#time')));
+    await page.click('#play');
+    await page.waitForFunction(() => document.querySelector('#state')?.textContent.startsWith('Сейчас играет'), null, { timeout: 20000 });
+    step('Play: the timer of the composition', (await events('start')).at(-1).data.minutes === 480);
+    // Over a session: it goes on afterwards.
+    await open();
+    await page.click('[data-cat-act="listen"][data-value="shore"]');
+    const over = await on();
+    await page.click('.view [data-act="go"][data-to="player"]');
+    step('over a playing composition: it comes back and plays on', over === 'shore' && (await page.textContent('#state')).startsWith('Сейчас играет') && (await events('stop')).length === 3 && (await page.textContent('.layers')).includes('Сова'));
+    await page.click('[data-act="stop"]');
+    await page.waitForTimeout(500);
+    // Without a network, after a restart.
+    if (name === 'chromium') {
+      await page.waitForFunction(() => navigator.serviceWorker.controller || navigator.serviceWorker.ready.then(r => !!r.active), null, { timeout: 30000 });
+      await page.waitForFunction(async () => (await caches.keys()).length > 0, null, { timeout: 30000 });
+      await page.waitForTimeout(2500);
+      await context.setOffline(true);
+      await page.reload();
+      await page.waitForSelector('.view[data-screen="player"]', { timeout: 20000 });
+      await open();
+      const pics = await page.waitForFunction(() => { const n = [...document.querySelectorAll('.cat-card img')]; return n.length === 6 && n.every(i => i.complete && i.naturalWidth > 0); }, null, { timeout: 10000 }).then(() => true, () => false);
+      const marked = await page.$$eval('.cat-have', n => n.length);
+      await page.click('[data-cat-act="shelf"][data-value="night"]');
+      const have = await page.$$eval('.cat-have', n => n.length);
+      await page.click('[data-cat-act="listen"][data-value="rain"]');
+      await page.waitForFunction(() => document.querySelector('.cat-card.on'), null, { timeout: 20000 });
+      step('without a network: pictures, sound and the mark of the added one', pics && marked === 0 && have === 1 && (await on()) === 'rain', [pics, marked, have, await on()].join());
+    }
+    step('nothing was asked of other servers', asked.length === 0, asked.join());
+    step('no page errors', errors.length === 0, errors.join(' | '));
+  } catch (e) {
+    step('exception', false, String(e).slice(0, 400));
+  }
+  await browser.close();
+}
+
+const scenarios = { backup: backupSmoke, share: shareSmoke, own: ownSmoke, scene: sceneSmoke, map: mapSmoke, night: nightSmoke, atmosphere: atmosphereSmoke, catalog: catalogSmoke };
 if (only && !scenarios[only]) throw new Error('No such scenario: ' + only);
 for (const name of wanted) {
   if (only) { await scenarios[only](name); continue; }
-  // Every scenario has a browser of its own: three lanes at the same time.
+  // Every scenario has a browser of its own: four lanes at the same time.
   await Promise.all([
     (async () => { await standalone(name); await mapSmoke(name); await atmosphereSmoke(name); await nightSmoke(name); })(),
     (async () => { await run(name, 'direct'); if (name === 'chromium') await run(name, 'stream'); await sceneSmoke(name); })(),
     (async () => { await backupSmoke(name); await shareSmoke(name); await ownSmoke(name); })(),
+    catalogSmoke(name),
   ]);
 }
 server.close();

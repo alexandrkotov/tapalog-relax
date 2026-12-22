@@ -445,3 +445,30 @@ output{color:#adc5d7}
 .uses{margin:0;padding-left:20px;max-height:26svh;overflow:auto;overflow-wrap:anywhere}
 /* Narrow phones: «Естественная» must fit a third of the row. */
 @media (max-width:400px){.seg.thirds [data-act="dynamics"]{padding-left:2px;padding-right:2px;font-size:min(14px,3.35vw)}}
+
+/* The catalog (R13, R57) */
+.cat-shelf{display:grid;gap:10px}
+.cat-shelf h3{margin:0;font:600 20px/1.2 Georgia,serif;letter-spacing:0;text-transform:none;color:#eff7fa}
+.cat-shelf>.mini{margin:-8px 0 0}
+.cat-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px}
+.cat-head button{background:none;border:0;color:#8cdbd3;padding:4px 0 4px 10px;min-height:44px;white-space:nowrap}
+.cat-card{position:relative;min-width:0}
+.cat-card .tile-name{padding-right:10px;line-height:1.25}
+.cat-what{display:flex;gap:9px;align-items:center;height:44px}
+.cat-what i{color:var(--c);display:grid}
+.cat-what .ic{width:21px;height:21px}
+.cat-try{position:absolute;right:8px;bottom:9px;width:44px;height:44px;min-height:0;padding:0;border-radius:50%;display:grid;place-items:center;background:#f3faf7;color:#0d2a30;border:0}
+.cat-try .ic{width:19px;height:19px}
+.cat-card.on .tile{border-color:#bcf4d6;box-shadow:0 0 0 2px #bcf4d655}
+.cat-have{position:absolute;top:8px;left:8px;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:#bcf4d6;color:#123c30;pointer-events:none}
+.cat-have .ic{width:14px;height:14px}
+.cat-pic{height:min(190px,26svh);border-radius:18px;overflow:hidden}
+.cat-parts{display:grid;gap:8px}
+.cat-parts div{display:grid;grid-template-columns:28px minmax(0,1fr) 44px;gap:8px;align-items:center;font-size:15px}
+.cat-parts .ic{width:20px;height:20px;color:var(--c)}
+.cat-parts i{display:block;height:4px;border-radius:2px;background:#ffffff1f;margin-top:4px;overflow:hidden}
+.cat-parts i::before{content:'';display:block;height:100%;width:var(--v);background:var(--c)}
+.cat-parts em{font-style:normal;text-align:right;color:#adc5d7;font-size:14px}
+.cat-time{display:flex;align-items:center;gap:6px}
+.cat-time .ic{width:16px;height:16px;flex:none}
+@media (max-width:350px){.cat-what{gap:5px}.cat-what .ic{width:18px;height:18px}}
