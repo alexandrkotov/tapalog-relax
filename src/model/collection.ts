@@ -12,6 +12,9 @@ export const builtinId = (scene: SceneId) => 'scene:' + scene;
 
 interface History { past: Recipe[]; future: Recipe[] }
 
+/** A composition from a backup, with its unsaved changes. */
+export interface Restored { composition: Composition; draft?: Recipe }
+
 export type WriteError = (error: unknown, what: string) => void;
 
 export class Collection {
@@ -295,6 +298,27 @@ export class Collection {
     this.queue(() => this.repo.deleteComposition(id), 'delete');
     this.changed();
     return true;
+  }
+
+  /**
+   * Adds what came from a backup, with app-wide records (R16). Written in one
+   * transaction first: when that fails it throws and nothing here changes.
+   */
+  async restore(items: readonly Restored[], meta: Record<string, unknown> = {}): Promise<void> {
+    const drafts = items.flatMap(({ composition: c, draft }): Draft[] => draft ? [{ compositionId: c.id, baseRevision: c.revision, recipe: draft, updated: this.now() }] : []);
+    const plain = JSON.parse(JSON.stringify({ items: items.map(i => i.composition), drafts, meta })) as { items: Composition[]; drafts: Draft[]; meta: Record<string, unknown> };
+    const job = this.flush().then(() => this.repo.putAll(plain.items, plain.drafts, plain.meta));
+    this.writes = job.catch(() => {});
+    await job;
+    for (const { composition: c } of items) { this.items.set(c.id, c); this.history.delete(c.id); this.conflicts.delete(c.id); }
+    for (const d of drafts) this.drafts.set(d.compositionId, d);
+    Object.assign(this.meta, meta);
+    this.changed();
+  }
+
+  /** An id for a composition that comes from elsewhere. */
+  newId(): string {
+    return this.makeId();
   }
 
   /** Session end (page closed): R38 clears every history. */

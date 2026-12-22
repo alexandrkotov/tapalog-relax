@@ -10,6 +10,7 @@ import { DYNAMICS, keeperOf, MARKS, sleepGain, type Dynamics } from './audio/sle
 import { ALL_NIGHT, ATTACKS, audible, DURATIONS, gapsOf, mixOf, placesOf, type Recipe } from './model/recipe.ts';
 import { IdbRepository, MemoryRepository, type Repository } from './model/repository.ts';
 import { quickExample } from './model/scenes.ts';
+import { BACKUP_MAX_BYTES, chosen, makeBackup, mergeSettings, planRestore, readBackup, type Backup, type PlanItem } from './model/backup.ts';
 import { cleanSettings, CLOCK_COLORS, CLOCK_STEPS, clockPercent, detectLang, GESTURES, LANGS, NIGHT_AFTER, NIGHT_MODES, SETTINGS_META, type AppSettings, type Gesture, type NightAfter, type NightMode } from './model/settings.ts';
 import { Journal } from './platform/journal.ts';
 import { setupOffline, type BuildManifest, type OfflineControl, type OfflineState } from './platform/offline.ts';
@@ -37,6 +38,8 @@ const isPanel = (s: Screen): s is PanelScreen => (PANELS as readonly string[]).i
 type Screen = 'gallery' | 'player' | 'mixer' | 'library' | 'timer' | 'scene' | 'collection' | 'settings' | 'atmosphere' | 'taste';
 /** Meta record with the last made-up mixes (R40). */
 const MADE_META = 'atmosphere';
+/** When the last backup was saved (R16). */
+const BACKUP_META = 'backup';
 
 const store = localStorage;
 const journal = new Journal(store);
@@ -782,6 +785,9 @@ function settingsHtml(): string {
      <p class="mini">${t('settings.balanceHint')}</p>
      ${tog('resumeCall', settings.resumeAfterCall, t('settings.resumeAfterCall'))}
      <p class="mini">${t('settings.resumeAfterCallHint')}</p></div>
+    <h3>${t('backup.title')}</h3><div class="glass stacked"><p class="mini">${t('backup.note')}</p>
+     <p class="mini" id="backupLast">${lastBackup()}</p>
+     <div class="buttons"><button data-act="backupSave">${t('backup.save')}</button><button data-act="backupOpen">${t('backup.restore')}</button></div></div>
     <h3>${t('settings.app')}</h3>
     <div class="glass"><p class="mini">${t('settings.language')}</p><div class="langs">${(['auto', ...LANGS] as const).map(l =>
       `<button data-act="lang" data-lang="${l}" aria-pressed="${settings.language === l}">${l === 'auto' ? t('lang.auto') : DICTS[l].langName}</button>`).join('')}</div></div>
@@ -1129,6 +1135,8 @@ root.addEventListener('click', e => {
       journal.add('output-mode', { mode: settings.outputMode });
       void col.flush().then(() => location.reload());
       break;
+    case 'backupSave': void saveBackup(); break;
+    case 'backupOpen': if (session.active) notice(t('notice.finishFirst'), 'warn'); else openBackup(); break;
     case 'share': void shareJournal(); break;
     case 'download': downloadJournal(); break;
     case 'send': void sendJournal(); break;
@@ -1281,6 +1289,93 @@ root.addEventListener('pointerup', e => {
   if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) switchTo(neighbour(dx < 0 ? 1 : -1));
 });
 
+// ---------- backup (R16) ----------
+const day = (ms: number, withTime = false) => new Date(ms).toLocaleString(lang(), { day: 'numeric', month: 'long', year: 'numeric', ...(withTime ? { hour: '2-digit', minute: '2-digit' } : {}) });
+function lastBackup(): string {
+  const at = (col.meta[BACKUP_META] as { at?: unknown } | undefined)?.at;
+  return typeof at === 'number' ? t('backup.last', { d: day(at, true) }) : t('backup.never');
+}
+
+async function saveBackup(): Promise<void> {
+  const now = new Date(), two = (n: number) => String(n).padStart(2, '0');
+  const backup = makeBackup(col, settings, BUILD, now.getTime());
+  const file = new File([JSON.stringify(backup)], `tapalog-relax-${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}.trelax`, { type: 'application/octet-stream' });
+  let how = 'share';
+  try {
+    // The iPhone offers «Save to Files» here; where files cannot be shared, a download.
+    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
+    else { how = 'download'; download(file); }
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') return;
+    journal.add('backup-share-fail', { message: String(e) });
+    how = 'download'; download(file);
+  }
+  journal.add('backup-save', { how, compositions: backup.compositions.length, bytes: file.size });
+  col.putMeta(BACKUP_META, { at: now.getTime() });
+  notice(t('backup.saved'));
+  render();
+}
+
+function openBackup(): void {
+  document.getElementById('backupFile')?.remove();
+  // No `accept`: iOS does not know .trelax and would grey the file out.
+  const input = h('input', { type: 'file', id: 'backupFile', hidden: '' }) as HTMLInputElement;
+  input.onchange = () => {
+    const file = input.files?.[0];
+    input.remove();
+    if (file) void readFile(file);
+  };
+  document.body.append(input);
+  input.click();
+}
+
+async function readFile(file: File): Promise<void> {
+  // A film picked by mistake is not read into memory.
+  const read = file.size > BACKUP_MAX_BYTES ? { ok: false as const, why: 'foreign' as const } : readBackup(await file.text().catch(() => ''));
+  journal.add('backup-read', read.ok ? { compositions: read.backup.compositions.length, skipped: read.skipped, unknown: read.unknown, version: read.backup.version } : { why: read.why, bytes: file.size });
+  if (!read.ok) { notice(t(`backup.${read.why}`), 'warn'); return; }
+  const plan = planRestore(read.backup, col, { scene: sceneName, copy: name => t('backup.name', { name }) }, () => col.newId());
+  restoreSheet(read.backup, plan, [read.skipped ? t('backup.skipped', { n: read.skipped }) : '', read.unknown ? t('backup.unknown', { n: read.unknown }) : '']);
+}
+
+function restoreSheet(backup: Backup, plan: PlanItem[], warnings: string[]): void {
+  const hasSettings = Object.keys(backup.settings).length > 0;
+  // A fresh app takes the settings too; one in use keeps its own unless asked.
+  const fresh = !col.list().some(c => !c.builtin || col.dirty(c.id));
+  const row = (id: string, name: string, note: string, on: boolean, off = false) => `<label class="option pickrow"><input type="checkbox" ${id} ${on ? 'checked' : ''} ${off ? 'disabled' : ''}><span>${escape(name)}<small>${escape(note)}</small></span></label>`;
+  sheet(t('backup.ask'), `<p class="mini">${backup.created ? t('backup.from', { d: day(backup.created, true) }) : ''} ${plan.length ? '' : t('backup.empty')}</p>
+    <div class="picklist">${hasSettings ? row('id="withSettings"', t('backup.settings'), t('backup.settingsNote'), fresh) : ''}${plan.map((p, i) => row(`data-i="${i}"`, p.item.builtin ? sceneName(p.item.builtin) : p.item.name!, t(`backup.${p.kind}`), p.kind !== 'same', p.kind === 'same')).join('')}</div>
+    ${warnings.filter(Boolean).map(w => `<p class="mini warnline">${escape(w)}</p>`).join('')}
+    <div class="row"><button data-close>${t('save.cancel')}</button><button class="mint" id="restoreOk">${t('backup.ok')}</button></div>`, s => {
+    const ok = s.querySelector<HTMLButtonElement>('#restoreOk')!, withSettings = s.querySelector<HTMLInputElement>('#withSettings');
+    const picked = () => plan.filter((p, i) => p.kind !== 'same' && s.querySelector<HTMLInputElement>(`[data-i="${i}"]`)!.checked);
+    const check = () => { ok.disabled = !picked().length && !withSettings?.checked; };
+    s.addEventListener('change', check);
+    check();
+    ok.onclick = () => { ok.disabled = true; void restore(backup, plan, picked(), !!withSettings?.checked); };
+  });
+}
+
+async function restore(backup: Backup, plan: PlanItem[], picked: PlanItem[], withSettings: boolean): Promise<void> {
+  // A sound started from the lock screen meanwhile must not change by itself.
+  if (session.active) { closeSheet(); notice(t('notice.finishFirst'), 'warn'); return; }
+  const items = chosen(picked), added = new Set(items.map(i => i.composition.id));
+  const next = withSettings ? mergeSettings(settings, backup, plan, id => added.has(id) || col.has(id)) : settings;
+  try { await col.restore(items, withSettings ? { [SETTINGS_META]: next } : {}); }
+  catch (error) {
+    journal.add('backup-restore-fail', { message: String(error) });
+    closeSheet();
+    notice(t('backup.fail'), 'warn', undefined, true);
+    return;
+  }
+  settings = next;
+  if (withSettings) setLang(settings.language === 'auto' ? detectLang(navigator.languages?.length ? navigator.languages : [navigator.language]) : settings.language);
+  journal.add('backup-restore', { added: items.length, settings: withSettings });
+  closeSheet();
+  notice(t('backup.done', { n: items.length }));
+  render();
+}
+
 // ---------- journal export ----------
 const exportText = () => journal.export({ build: BUILD, device: deviceFacts(), engine: engine.info(), offline, speed, lang: lang(), storage: col?.storage });
 const fileName = () => 'tapalog-relax-journal-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '.json';
@@ -1293,8 +1388,10 @@ async function shareJournal(): Promise<void> {
   } catch (e) { if ((e as Error).name !== 'AbortError') notice(t('notice.shareFail', { e: (e as Error).message }), 'warn'); }
 }
 
-function downloadJournal(): void {
-  const a = h('a', { href: URL.createObjectURL(new Blob([exportText()], { type: 'application/json' })), download: fileName() }) as HTMLAnchorElement;
+const downloadJournal = (): void => download(new File([exportText()], fileName(), { type: 'application/json' }));
+
+function download(file: File): void {
+  const a = h('a', { href: URL.createObjectURL(file), download: file.name }) as HTMLAnchorElement;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }

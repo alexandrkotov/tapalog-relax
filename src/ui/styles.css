@@ -354,6 +354,14 @@ pre.log{margin:0;max-height:38svh;overflow:auto;font:11px/1.45 ui-monospace,Menl
 .sheet h3{margin:0;text-transform:none;letter-spacing:0;font-size:17px;color:#eff7fa}
 .sheet .option{text-align:left;display:flex;align-items:center;gap:10px}
 .sheet .danger{color:#ffb4a8}
+.stacked{display:grid;gap:8px}
+/* Restore from a backup: a long list scrolls, the buttons stay. */
+.picklist{display:grid;grid-auto-rows:max-content;gap:6px;max-height:46svh;overflow:auto}
+.pickrow{border:1px solid #ffffff26;border-radius:16px;padding:8px 12px;min-height:48px;cursor:pointer}
+.pickrow span{min-width:0;overflow-wrap:anywhere}
+.pickrow input{flex:none;width:22px;height:22px;margin:0;accent-color:#8cdbd3}
+.pickrow:has(input:disabled){opacity:.6;cursor:default}
+.warnline{color:#ffd27a}
 .stack{display:grid;gap:6px;font-size:14px;color:#adc5d7}
 .stack input{background:#0a1a25;border:1px solid #ffffff2e;border-radius:12px;padding:10px 12px;font-size:17px;color:#eff7fa}
 

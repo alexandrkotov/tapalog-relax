@@ -41,6 +41,8 @@ export interface Repository {
   /** Writes the original and removes its draft atomically (R35). */
   commit(c: Composition, dropDraft: boolean): Promise<void>;
   putMeta(key: string, value: unknown): Promise<void>;
+  /** Everything or nothing (R16): a failure leaves the storage as it was. */
+  putAll(compositions: Composition[], drafts: Draft[], meta: Record<string, unknown>): Promise<void>;
 }
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
@@ -72,6 +74,12 @@ export class MemoryRepository implements Repository {
     if (dropDraft) this.drafts.delete(c.id);
   }
   async putMeta(key: string, value: unknown): Promise<void> { this.check(); this.meta.set(key, clone(value)); }
+  async putAll(compositions: Composition[], drafts: Draft[], meta: Record<string, unknown>): Promise<void> {
+    this.check();
+    for (const c of compositions) this.compositions.set(c.id, clone(c));
+    for (const d of drafts) this.drafts.set(d.compositionId, clone(d));
+    for (const [k, v] of Object.entries(meta)) this.meta.set(k, clone(v));
+  }
 }
 
 const DB_NAME = 'tapalog-relax';
@@ -148,5 +156,12 @@ export class IdbRepository implements Repository {
   }
   putMeta(key: string, value: unknown): Promise<void> {
     return this.write(['meta'], tx => tx.objectStore('meta').put(value, key));
+  }
+  putAll(compositions: Composition[], drafts: Draft[], meta: Record<string, unknown>): Promise<void> {
+    return this.write(['compositions', 'drafts', 'meta'], tx => {
+      for (const c of compositions) tx.objectStore('compositions').put(c);
+      for (const d of drafts) tx.objectStore('drafts').put(d);
+      for (const [k, v] of Object.entries(meta)) tx.objectStore('meta').put(v, k);
+    });
   }
 }

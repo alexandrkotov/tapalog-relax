@@ -2,7 +2,11 @@
 
 An iPhone-first, offline nature sound mixer for falling asleep. Choose a scene, press Play, lock the phone and let the sound fade gently to silence. Free, with no account, ads, paywalls or subscriptions.
 
-## Current stage · P4 living scenes, in progress
+## Current stage · P5 transfer and release, in progress
+
+Backup: the user's compositions, changed scenes, unsaved changes and settings in one `.trelax` file (JSON, versioned; `src/model/backup.ts`). A file is checked and shown before anything is written; what differs comes in as a copy.
+
+## P4 living scenes
 
 The app is an installable web app (TypeScript + Vite). Sound is rendered live in an AudioWorklet. P1 proved it plays on a locked iPhone. P2 added six scenes, seven sound sources, a mixer with drafts, compare and undo, a library, a collection, the sleep timer, four interface languages and an offline set that can restore missing files.
 
@@ -52,7 +56,7 @@ npm run iphone
 
 - Product decisions: Saša (Alexander Kotov).
 - Specification v0.2 (requirements, architecture, plan and checks), the interactive design mockup and the P0 audio prototype (`p0/`): Astra 6.3.
-- P1, P2 and P3 implementation: Claude Code.
+- P1–P5 implementation: Claude Code.
 
 ## Sources
 

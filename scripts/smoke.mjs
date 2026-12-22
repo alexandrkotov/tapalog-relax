@@ -717,11 +717,86 @@ async function sceneSmoke(name) {
   }
 }
 
+/** The backup file .trelax (R16, T05): from one phone to a clean one. */
+async function backupSmoke(name) {
+  const browser = await engines[name].launch(name === 'chromium' ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {});
+  const errors = [], step = (s, ok, info = '') => {
+    results.push({ label: name + '/backup', s, ok });
+    console.log((ok ? 'ok  ' : 'FAIL') + ' ' + name + '/backup · ' + s + (info ? ' · ' + info : ''));
+  };
+  const phone = async locale => {
+    const context = await browser.newContext({ locale, viewport: { width: 393, height: 805 }, acceptDownloads: true }), page = await context.newPage();
+    page.on('pageerror', e => errors.push(String(e)));
+    // The other way out than the share sheet: a download.
+    await page.addInitScript(() => { navigator.canShare = () => false; });
+    await page.goto(base);
+    await page.click('[data-act="open"]');
+    return page;
+  };
+  const settings = page => page.click('.top [data-to="settings"]');
+  const give = async (page, file) => {
+    const chooser = page.waitForEvent('filechooser');
+    await page.click('[data-act="backupOpen"]');
+    await (await chooser).setFiles(file);
+  };
+  const toast = async (page, part) => { await page.waitForFunction(p => [...document.querySelectorAll('#toasts .toast')].some(t => t.textContent.includes(p)), part); return true; };
+  const tiles = page => page.evaluate(() => new Promise((ok, no) => { const r = indexedDB.open('tapalog-relax'); r.onerror = no; r.onsuccess = () => { const q = r.result.transaction('compositions').objectStore('compositions').getAll(); q.onsuccess = () => ok(q.result.filter(c => c.name).map(c => c.name)); }; }));
+  try {
+    const a = await phone('ru-RU');
+    await a.click('.dock [data-to="mixer"]');
+    await a.click('[data-act="toggle"][data-src="ocean"]');
+    await a.click('[data-act="saveNew"]');
+    await a.fill('#nameInput', 'Мой <i>вечер</i>');
+    await a.click('#nameOk');
+    if (await a.$('.panel.open')) await a.click('#npClose');
+    await a.waitForTimeout(450);
+    await settings(a);
+    step('no copy yet', (await a.textContent('#backupLast')).includes('Копий пока нет'));
+    const saving = a.waitForEvent('download');
+    await a.click('[data-act="backupSave"]');
+    const saved = await saving, path = await saved.path(), text = await readFile(path, 'utf8');
+    step('a .trelax file with the composition', /^tapalog-relax-\d{4}-\d\d-\d\d\.trelax$/.test(saved.suggestedFilename()) && JSON.parse(text).compositions.some(c => c.name === 'Мой <i>вечер</i>'), saved.suggestedFilename());
+    step('the date of the last copy is shown', (await a.textContent('#backupLast')).includes('Последняя копия'));
+
+    const b = await phone('en-US'), file = (body, n = 'x.trelax') => ({ name: n, mimeType: 'application/octet-stream', buffer: Buffer.from(body) });
+    await settings(b);
+    await give(b, file(text.slice(0, text.length / 2)));
+    const cut = await toast(b, 'damaged');
+    await give(b, file('not a backup', 'song.mp3'));
+    const wrong = await toast(b, 'not a Tapalog Relax backup');
+    await give(b, file(text.replace('"version":1', '"version":99')));
+    step('damaged, foreign and newer files change nothing', cut && wrong && await toast(b, 'newer version') && (await tiles(b)).length === 0 && !(await b.$('.sheet')));
+    await give(b, file(text));
+    await b.waitForSelector('.sheet');
+    step('what is in the file is shown before anything changes', (await b.textContent('.picklist')).includes('Мой <i>вечер</i>') && (await tiles(b)).length === 0 && await b.isChecked('#withSettings'));
+    await b.click('#restoreOk');
+    await toast(b, 'Compositions added: 1');
+    step('restored on a clean phone, a name is only text', (await tiles(b)).join() === 'Мой <i>вечер</i>');
+    await give(b, file(text));
+    await b.waitForSelector('.sheet');
+    step('the same file again: already here, nothing to add', (await b.textContent('.picklist')).includes('already here') && await b.isDisabled('#restoreOk'));
+    await b.click('.sheet [data-close]');
+    await b.reload();
+    await b.waitForSelector('.dock');
+    step('kept after a restart', (await tiles(b)).length === 1);
+    await b.click('#play');
+    await waitFor(b, 'worklet-ready');
+    await settings(b);
+    await b.click('[data-act="backupOpen"]');
+    step('while it sounds nothing is restored', await toast(b, 'Finish the session first') && !(await b.$('#backupFile')));
+    step('no page errors', errors.length === 0, errors.join(' | '));
+  } catch (error) {
+    step('exception', false, String(error).split('\n').slice(0, 6).join(' / '));
+  } finally {
+    await browser.close();
+  }
+}
+
 for (const name of wanted) {
   // Every scenario has a browser of its own: two lanes at the same time.
   await Promise.all([
     (async () => { await standalone(name); await mapSmoke(name); await atmosphereSmoke(name); await nightSmoke(name); })(),
-    (async () => { await run(name, 'direct'); if (name === 'chromium') await run(name, 'stream'); await sceneSmoke(name); })(),
+    (async () => { await run(name, 'direct'); if (name === 'chromium') await run(name, 'stream'); await sceneSmoke(name); await backupSmoke(name); })(),
   ]);
 }
 server.close();
