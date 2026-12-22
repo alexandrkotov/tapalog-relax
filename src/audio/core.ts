@@ -9,9 +9,10 @@
 
 import { extendPlan, gainAt, makePlan, type Plan } from './envelope.ts';
 import { EPISODIC, isEpisodic, type CallsId, type CallVoice, type Gaps, type ThunderVoice } from './episodes.ts';
-import { NatureMix, RATE } from './nature.ts';
+import { NatureMix, RATE, seeded, smoothstep } from './nature.ts';
+import { DYNAMICS_SPEC, forestHush, keeperOf, mayBegin, sleepGain, sleepStretch, SWINGING, type Dynamics } from './sleep.ts';
 import { silentMix, type CoreState, type CoreStatus, type MixLevels } from './protocol.ts';
-import { createVoice, EXTRA_SOURCES, LOOPS, LoopVoice, SOURCE_IDS, type LoopId, type Voice } from './sources.ts';
+import { createVoice, EXTRA_SOURCES, LOOPS, LoopVoice, SOURCE_IDS, type LoopId, type SourceId, type Voice } from './sources.ts';
 
 /** −1 dBFS sample peak ceiling (03-Architecture §03). */
 export const PEAK_CEILING = Math.pow(10, -1 / 20);
@@ -30,7 +31,34 @@ const clamp01 = (x: number) => (Number.isFinite(x) ? Math.max(0, Math.min(1, x))
 /** Scene change cross-fade (R05: 3–5 s). */
 export const SCENE_GLIDE_SECONDS = 4;
 
+/** Sleep and swells change over minutes: they are worked out every 64 frames. */
+const SLOW = 64;
+const slowCoef = (seconds: number) => 1 - Math.exp(-SLOW / (seconds * RATE));
+
+/** A slow swell of one sound (R42): from one random level to the next in 12–30 s. */
+class Swell {
+  private from = 0;
+  private to = 0;
+  private pos = 1;
+  private len = 1;
+  constructor(private readonly r: () => number) {}
+  /** dB, −5…+3. */
+  next(): number {
+    if (++this.pos >= this.len) {
+      this.from = this.to;
+      this.to = this.r() * 8 - 5;
+      this.pos = 0;
+      this.len = Math.round((12 + 18 * this.r()) * RATE / SLOW);
+    }
+    return this.from + (this.to - this.from) * smoothstep(this.pos / this.len);
+  }
+}
+
 interface Ramp { from: number; to: number; pos: number; len: number }
+
+/** Position of each source in the level arrays. */
+const AT = Object.fromEntries(SOURCE_IDS.map((id, k) => [id, k])) as Record<SourceId, number>;
+const FOREST = AT.forest, RAIN = AT.rain, OCEAN = AT.ocean;
 
 export class EngineCore {
   readonly nature: NatureMix;
@@ -38,13 +66,27 @@ export class EngineCore {
   private readonly episodic = EXTRA_SOURCES.map(isEpisodic);
   private readonly ramps: (Ramp | null)[] = SOURCE_IDS.map(() => null);
   private balance = true;
+  /** Multiplier of each source: sleep × swell; exactly 1 with both off. */
+  private readonly scale = new Float64Array(SOURCE_IDS.length).fill(1);
+  private readonly asleep = new Float64Array(SOURCE_IDS.length).fill(1);
+  private readonly swells: (Swell | null)[];
+  private readonly at = EXTRA_SOURCES.map(id => SOURCE_IDS.indexOf(id));
+  private spec = DYNAMICS_SPEC.natural;
+  private depth = 1;
+  private swing = 0;
+  /** Never goes back within a session: what fell asleep stays so after +15 (R48). */
+  private progress = 0;
   private state: CoreState = 'idle';
   private runId = 0;
   private plan: Plan = makePlan(1);
   private frames = 0;
   private speed = 1;
-  private target: MixLevels = silentMix();
-  private level: MixLevels = silentMix();
+  // By position in SOURCE_IDS: typed arrays, because every frame reads them.
+  private readonly target = new Float64Array(SOURCE_IDS.length);
+  private readonly level = new Float64Array(SOURCE_IDS.length);
+  /** Every level has reached its target: nothing to move. */
+  private settled = true;
+  private keeper: SourceId | null = null;
   private masterTarget = 1;
   private master = 1;
   private gatePos = 0;
@@ -62,6 +104,7 @@ export class EngineCore {
     // The P2 voices never draw from P0's generator: its sequence stays P0's.
     this.nature = new NatureMix(random, recording);
     this.voices = EXTRA_SOURCES.map((id, k) => createVoice(id, seed + 7919 * (k + 1)));
+    this.swells = SOURCE_IDS.map((id, k) => SWINGING.includes(id) ? new Swell(seeded(seed + 104729 * (k + 1))) : null);
   }
 
   /** The recording of a looped source; its channel stays at zero without one. */
@@ -84,6 +127,43 @@ export class EngineCore {
     for (const id of EPISODIC) this.episodes(id).setGap(gaps[id]);
   }
 
+  /** How lively the sounds are (R42); steady ones glide to it over seconds. */
+  setDynamics(d: Dynamics): void {
+    this.spec = DYNAMICS_SPEC[d];
+    for (const id of EPISODIC) this.episodes(id).variety = this.spec;
+  }
+
+  /** Sleep and dynamics for the next 64 frames. fresh: a new session starts from its own values. */
+  private slow(t: number, fresh = false): void {
+    const { scale, asleep, spec } = this;
+    if (this.plan.nature) this.progress = Math.max(this.progress, Math.min(1, t / this.plan.end));
+    const p = this.progress, keeper = this.keeper;
+    const near = (from: number, to: number, seconds: number) => fresh || Math.abs(to - from) < 1e-4 ? to : from + (to - from) * slowCoef(seconds);
+    if (this.depth !== spec.depth) {
+      this.depth = near(this.depth, spec.depth, 1.5);
+      for (const v of this.voices) v.setDepth?.(this.depth);
+    }
+    this.swing = near(this.swing, spec.swing, 3);
+    for (let k = 0; k < SOURCE_IDS.length; k++) {
+      const id = SOURCE_IDS[k];
+      // Only a change of the mix can make this step: then it takes seconds.
+      asleep[k] = near(asleep[k], p > 0 ? sleepGain(id, p, keeper) : 1, 2);
+      let x = asleep[k];
+      if (this.swing > 0 && this.swells[k]) {
+        const db = this.swells[k]!.next() * this.swing;
+        // Rain is squared inside the P0 mix.
+        x *= Math.pow(10, db / (id === 'rain' ? 40 : 20));
+      }
+      scale[k] = x;
+    }
+    for (const id of EPISODIC) {
+      const e = this.episodes(id);
+      e.stretch = p > 0 ? sleepStretch(id, p) : 1;
+      e.open = mayBegin(asleep[AT[id]]);
+    }
+    this.nature.hush = p > 0 ? forestHush(p) : 0;
+  }
+
   setBalance(on: boolean): void {
     this.balance = on;
   }
@@ -97,7 +177,8 @@ export class EngineCore {
     this.speed = speed > 0 && Number.isFinite(speed) ? speed : 1;
     this.setMix(mix);
     for (const id of EPISODIC) this.episodes(id).restart();
-    this.level = { ...this.target };
+    this.level.set(this.target);
+    this.settled = true;
     this.masterTarget = this.master = clamp01(master);
     // The plan's fade-in shapes the start; the gate is open at once.
     this.gatePos = 1;
@@ -106,6 +187,8 @@ export class EngineCore {
     this.peak = 0;
     this.limited = 0;
     this.nextTick = 60;
+    this.progress = 0;
+    this.slow(0, true);
     this.state = plan.end > 0 ? 'playing' : 'ended';
   }
 
@@ -123,17 +206,19 @@ export class EngineCore {
     this.voices.forEach((v, k) => { if (v instanceof LoopVoice && !v.loaded) next[EXTRA_SOURCES[k]] = 0; });
     for (const id of EPISODIC) {
       if (!this.episodes(id).loaded) next[id] = 0;
-      else if (next[id] > 0 && this.target[id] === 0) this.episodes(id).wake(this.level[id] < 1e-3);
+      else if (next[id] > 0 && this.target[AT[id]] === 0) this.episodes(id).wake(this.level[AT[id]] < 1e-3);
     }
     SOURCE_IDS.forEach((id, k) => {
       if (glide > 0 && this.state !== 'idle' && this.state !== 'ended') {
-        const from = this.level[id];
+        const from = this.level[k];
         this.ramps[k] = from === next[id] ? null : { from, to: next[id], pos: 0, len: Math.max(1, Math.round(glide * RATE)) };
       } else {
         this.ramps[k] = null;
       }
     });
-    this.target = next;
+    SOURCE_IDS.forEach((id, k) => { this.target[k] = next[id]; });
+    this.settled = false;
+    this.keeper = keeperOf(next);
   }
 
   setMaster(master: number): void {
@@ -201,6 +286,7 @@ export class EngineCore {
       peak: this.peak,
       limited: this.limited,
       rendered: this.rendered,
+      sleep: this.progress,
     };
   }
 
@@ -256,19 +342,25 @@ export class EngineCore {
         }
       }
 
-      const lv = this.level, tg = this.target, ramps = this.ramps;
-      for (let c = 0; c < SOURCE_IDS.length; c++) {
-        const id = SOURCE_IDS[c], ramp = ramps[c];
-        if (ramp) {
-          const x = ++ramp.pos / ramp.len;
-          if (x >= 1) { lv[id] = ramp.to; ramps[c] = null; continue; }
-          lv[id] = ramp.from === 0 ? ramp.to * Math.sin(x * Math.PI / 2)
-            : ramp.to === 0 ? ramp.from * Math.cos(x * Math.PI / 2)
-            : ramp.from + (ramp.to - ramp.from) * x;
-        } else if (lv[id] !== tg[id]) {
-          const d = tg[id] - lv[id];
-          // Snap the last bit: no endless approach into denormal numbers.
-          lv[id] = Math.abs(d) < 1e-7 ? tg[id] : lv[id] + d * LEVEL_COEF;
+      if ((this.rendered & (SLOW - 1)) === 0) this.slow(t);
+      const lv = this.level, tg = this.target, ramps = this.ramps, scale = this.scale;
+      if (!this.settled) {
+        this.settled = true;
+        for (let c = 0; c < SOURCE_IDS.length; c++) {
+          const ramp = ramps[c];
+          if (ramp) {
+            const x = ++ramp.pos / ramp.len;
+            if (x >= 1) { lv[c] = ramp.to; ramps[c] = null; continue; }
+            this.settled = false;
+            lv[c] = ramp.from === 0 ? ramp.to * Math.sin(x * Math.PI / 2)
+              : ramp.to === 0 ? ramp.from * Math.cos(x * Math.PI / 2)
+              : ramp.from + (ramp.to - ramp.from) * x;
+          } else if (lv[c] !== tg[c]) {
+            this.settled = false;
+            const d = tg[c] - lv[c];
+            // Snap the last bit: no endless approach into denormal numbers.
+            lv[c] = Math.abs(d) < 1e-7 ? tg[c] : lv[c] + d * LEVEL_COEF;
+          }
         }
       }
       this.master += (this.masterTarget - this.master) * LEVEL_COEF;
@@ -278,16 +370,19 @@ export class EngineCore {
       let xl = 0, xr = 0, xw = 0;
       const voices = this.voices;
       for (let v = 0; v < voices.length; v++) {
-        const level = lv[EXTRA_SOURCES[v]];
+        const level = lv[this.at[v]];
         if (level <= 1e-6) continue;
+        // An episode must not push the rain down each time it sounds, and a
+        // sound falling asleep must not lift the others: weights stay whole.
+        if (!this.episodic[v]) xw += level;
+        const heard = level * scale[this.at[v]];
+        if (heard <= 1e-6) continue;
         const voice = voices[v];
         voice.next();
-        xl += voice.left * level;
-        xr += voice.right * level;
-        // An episode must not push the rain down each time it sounds.
-        if (!this.episodic[v]) xw += level;
+        xl += voice.left * heard;
+        xr += voice.right * heard;
       }
-      nature.next(lv.rain, lv.ocean, lv.forest, xl, xr, xw, this.balance);
+      nature.next(lv[RAIN] * scale[RAIN], lv[OCEAN] * scale[OCEAN], lv[FOREST] * scale[FOREST], xl, xr, xw, this.balance);
       const gate = this.gatePos === 1 ? 1 : this.gatePos * this.gatePos * (3 - 2 * this.gatePos);
       const g = this.master * gainAt(this.plan, t) * gate;
       let l = nature.left * g, r = nature.right * g;

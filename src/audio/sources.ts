@@ -97,6 +97,8 @@ class Svf {
 
 /** Slow random walk in 0…1 with a time constant in seconds. */
 class Drift {
+  /** 1 = the full walk, less = closer to the middle (R42). */
+  depth = 1;
   value: number;
   private target: number;
   private coef: number;
@@ -111,7 +113,7 @@ class Drift {
       this.hold = Math.round(this.every * RATE * (0.5 + this.random()));
     }
     this.value += (this.target - this.value) * this.coef;
-    return this.value;
+    return this.depth === 1 ? this.value : Math.max(0, Math.min(1, 0.5 + (this.value - 0.5) * this.depth));
   }
 }
 
@@ -119,6 +121,8 @@ export interface Voice {
   left: number;
   right: number;
   next(): void;
+  /** Voices with gusts or gurgles of their own: how far these go (R42). */
+  setDepth?(depth: number): void;
 }
 
 /** Mountain stream: two gurgling noise bands and small bubbles. */
@@ -138,6 +142,7 @@ class Stream implements Voice {
     this.d1 = new Drift(this.r, 0.25, 0.6);
     this.d2 = new Drift(this.r, 0.18, 0.4);
   }
+  setDepth(depth: number): void { this.d1.depth = this.d2.depth = depth; }
   next(): void {
     const r = this.r;
     const m1 = 0.55 + 0.9 * this.d1.next(), m2 = 0.45 + 1.1 * this.d2.next();
@@ -187,6 +192,7 @@ class Wind implements Voice {
     this.gust = new Drift(this.r, 2.2, 5);
     this.tone = new Drift(this.r, 1.5, 4);
   }
+  setDepth(depth: number): void { this.gust.depth = this.tone.depth = depth; }
   next(): void {
     const g = this.gust.next(), t = this.tone.next();
     if ((this.n++ & 31) === 0) {
@@ -274,6 +280,7 @@ class Crickets implements Voice {
     }
     this.shimmer = new Drift(this.r, 0.8, 2);
   }
+  setDepth(depth: number): void { this.shimmer.depth = depth; }
   next(): void {
     const r = this.r;
     let l = 0, rr = 0;

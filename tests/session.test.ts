@@ -22,6 +22,8 @@ class FakeEngine implements EnginePort {
   setMix(mix: MixLevels, glide = 0) { this.calls.push('mix'); this.mixes.push({ mix, glide }); }
   gaps: Gaps[] = [];
   setGaps(gaps: Gaps) { this.gaps.push(gaps); }
+  dynamics: string[] = [];
+  setDynamics(d: string) { this.dynamics.push(d); }
   setBalance() { this.calls.push('balance'); }
   setMaster() { this.calls.push('master'); }
   pause() { this.calls.push('pause'); }
@@ -33,7 +35,7 @@ class FakeEngine implements EnginePort {
 }
 
 function status(runId: number, t: number, state: CoreStatus['state'] = 'playing'): CoreStatus {
-  return { runId, state, t, end: 300, envelope: 1, peak: 0.5, limited: 0, rendered: 0 };
+  return { runId, state, t, end: 300, envelope: 1, peak: 0.5, limited: 0, rendered: 0, sleep: 0 };
 }
 
 let store: MemoryStore, journal: Journal, engine: FakeEngine, settings: SessionInput;
@@ -43,7 +45,7 @@ beforeEach(() => {
   store = new MemoryStore();
   journal = new Journal(store);
   engine = new FakeEngine();
-  settings = { mix: { ...silentMix(), forest: 1, rain: 0.5 }, gaps: EVERY_AUTO, master: 100, timer: { ...defaultTimer(), minutes: 5 }, balance: true };
+  settings = { mix: { ...silentMix(), forest: 1, rain: 0.5 }, gaps: EVERY_AUTO, dynamics: 'natural', master: 100, timer: { ...defaultTimer(), minutes: 5 }, balance: true };
 });
 
 describe('Call announced as a lock-screen pause (iPhone, 16.12.2026)', () => {
@@ -71,7 +73,7 @@ describe('Session transport', () => {
     await s.toggle();
     expect(s.state).toBe('playing');
     expect(engine.calls.slice(0, 3)).toEqual(['unlock-fresh', 'prepare', 'start']);
-    expect(engine.started[0].plan).toEqual(makePlan(300));
+    expect(engine.started[0].plan).toEqual(makePlan(300, { nature: true }));
     expect(engine.started[0].mix).toEqual({ ...silentMix(), forest: 1, rain: 0.5 });
   });
   test('a new session asks for a fresh context; pause and resume keep the running one (iPhone, 20.12.2026)', async () => {
@@ -100,6 +102,9 @@ describe('Session transport', () => {
     settings.gaps = { ...EVERY_AUTO, owl: [30, 120] };
     s.mixChanged();
     expect(engine.gaps.at(-1)!.owl).toEqual([30, 120]);
+    settings.dynamics = 'dynamic';
+    s.mixChanged();
+    expect(engine.dynamics.slice(-2)).toEqual(['natural', 'dynamic']);
   });
   test('a session on pause does not go on into silence when every sound was taken out', async () => {
     const s = make();

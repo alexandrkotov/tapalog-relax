@@ -156,10 +156,13 @@ select{background:#0a1a25;border:1px solid #ffffff2e;border-radius:12px;padding:
 .seg button[aria-pressed=true]{background:#bcf4d6;color:#123c30;border-color:#bcf4d6}
 .seg.thirds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .seg.thirds button{white-space:normal;line-height:1.15;padding:6px 2px}
+.seghint{margin-top:8px}
+.tog:disabled{opacity:.45}
 .nightnote{margin-top:10px}
 .nightnote b{font-weight:600}
 .nightnote .mini{margin-top:2px}
 .curves button{display:grid;justify-items:center;gap:3px;font-size:12px;white-space:normal}
+@media (max-width:350px){.curves button{font-size:11px;padding:6px 2px}}
 .curves svg{width:58px;height:24px;stroke:currentColor;fill:none;stroke-width:1.6}
 .graph{width:100%;height:64px;display:block;margin:10px 0 2px;color:#8cdbd3}
 .graph .axis{stroke:#ffffff26;stroke-width:1}

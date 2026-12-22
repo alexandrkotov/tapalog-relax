@@ -6,6 +6,7 @@ import { FADE_TYPES, fadeCurve, gainAt, type Plan } from './audio/envelope.ts';
 import { CATEGORIES, SOURCE_IDS, SOURCES, type Category, type SourceId } from './audio/sources.ts';
 import { builtinId, Collection } from './model/collection.ts';
 import { EVERY_AUTO, EVERY_STEPS, GAP_CHOICES, gapOf, isEpisodic, type Every, type Gap } from './audio/episodes.ts';
+import { DYNAMICS, keeperOf, MARKS, sleepGain, type Dynamics } from './audio/sleep.ts';
 import { ALL_NIGHT, ATTACKS, audible, DURATIONS, gapsOf, mixOf, type Recipe } from './model/recipe.ts';
 import { IdbRepository, MemoryRepository, type Repository } from './model/repository.ts';
 import { quickExample } from './model/scenes.ts';
@@ -68,7 +69,7 @@ const nameOf = (id: string): string => {
 };
 const input = (): SessionInput => {
   const r = comparing ? col.original(currentId) : current();
-  return { mix: mixOf(r), gaps: gapsOf(r), master: settings.master, timer: r.timer, balance: settings.balance, autoResume: settings.resumeAfterCall };
+  return { mix: mixOf(r), gaps: gapsOf(r), dynamics: r.dynamics, master: settings.master, timer: r.timer, balance: settings.balance, autoResume: settings.resumeAfterCall };
 };
 const saveSettings = () => col.putMeta(SETTINGS_META, settings);
 const apply = (glide: boolean | number = 0) => session.mixChanged(glide);
@@ -516,6 +517,12 @@ function setEvery(source: SourceId, every: Every | undefined): void {
   render();
 }
 
+/** This sound has fallen asleep in the running session (R47). */
+function asleep(source: SourceId): boolean {
+  const p = session.active ? session.status?.sleep ?? 0 : 0;
+  return p > 0 && sleepGain(source, p, keeperOf(mixOf(current()))) < 0.02;
+}
+
 function mixerHtml(): string {
   const r = current();
   const dirty = col.dirty(currentId);
@@ -524,7 +531,7 @@ function mixerHtml(): string {
     return `<div class="track glass ${l.on ? '' : 'off'}">
       <div class="head">
        <button class="toggle" data-act="toggle" data-src="${l.source}" aria-pressed="${l.on}" aria-label="${t(l.on ? 'mixer.on' : 'mixer.offLabel', { name })}">${icon(l.on ? 'check' : 'plus')}</button>
-       <div class="name"><span class="srcicon" style="--c:${sourceTint(l.source)}">${sourceIcon(l.source)}</span>${name}<br><span class="mini">${sourceNote(l.source)}</span></div>
+       <div class="name"><span class="srcicon" style="--c:${sourceTint(l.source)}">${sourceIcon(l.source)}</span>${name}<br><span class="mini">${l.on && asleep(l.source) ? t('mixer.asleep') : sourceNote(l.source)}</span></div>
        <span class="pct" id="pct-${l.source}">${l.on ? l.level + '%' : t('mixer.off')}</span>
        <button class="remove" data-act="remove" data-src="${l.source}" aria-label="${t('mixer.remove', { name })}">${icon('x')}</button>
       </div>
@@ -537,6 +544,9 @@ function mixerHtml(): string {
       <input type="range" id="master" min="0" max="100" value="${settings.master}" aria-label="${t('mixer.master')}" aria-valuetext="${settings.master}%"><output id="masterOut">${settings.master}%</output></div>
     <div id="tracks" class="tracks">${r.layers.length ? r.layers.map(track).join('') : `<p class="mini">${t('mixer.empty')}</p>`}</div>
     <button class="glass wide" data-act="go" data-to="library">${t('mixer.add')}</button>
+    <div class="glass"><p class="mini">${t('dynamics.title')}</p>
+     <div class="seg thirds">${DYNAMICS.map(d => `<button data-act="dynamics" data-kind="${d}" aria-pressed="${r.dynamics === d}">${t(('dynamics.' + d) as MessageKey)}</button>`).join('')}</div>
+     <p class="mini seghint" id="dynamicsHint">${t(('dynamics.' + r.dynamics + '.note') as MessageKey)}</p></div>
     <div class="edit-row">
      <button class="icon round" data-act="undo" aria-label="${t('mixer.undo')}" ${col.canUndo(currentId) ? '' : 'disabled'}>${icon('undo')}</button>
      <div class="center" ${dirty ? '' : 'hidden'}><button class="chip compare" id="compare"><span>${t('mixer.compare')}</span></button><div class="hint">${t('mixer.compareHint')}</div></div>
@@ -572,6 +582,7 @@ function curveIcon(type: (typeof FADE_TYPES)[number]): string {
 
 function timerHtml(): string {
   const r = current(), tm = r.timer, locked = session.active;
+  const atMark = (share: number) => clock(Math.round(tm.minutes * 60 * share));
   const auto = Math.min(30, tm.minutes / 2);
   const fades = [1, 3, 5, 10, 15, 20, 30, 45].filter(x => x < tm.minutes);
   return `<div class="glass"><p class="mini">${t('timer.duration')}</p><div class="seg thirds">${DURATIONS.map(m =>
@@ -589,6 +600,8 @@ function timerHtml(): string {
      <svg class="graph" id="graph" viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true"></svg>
      <div class="legend"><span>0:00</span><span id="fadeAt"></span><span id="endAt"></span></div>
     </div>
+    <div class="glass"><div class="line"><span>${t('nature.title')}</span><button class="tog ${tm.nature ? 'on' : ''}" data-act="nature" role="switch" aria-checked="${tm.nature}" aria-label="${escape(t('nature.title'))}" ${locked ? 'disabled' : ''}></button></div>
+     <p class="mini" id="natureNote">${tm.nature ? t('nature.note', { birds: atMark(MARKS.start), quiet: atMark(MARKS.quiet), base: atMark(MARKS.base) }) : t('nature.off')}</p></div>
     ${locked ? `<button class="glass wide" data-act="extend">${t('player.extend')}</button>` : ''}
     <p class="mini">${t(locked ? 'timer.locked' : 'timer.help')}</p>
     <button class="mint big" data-act="go" data-to="player">${t('timer.done')}</button>`;
@@ -922,6 +935,8 @@ root.addEventListener('click', e => {
       r.timer.minutes = Number(d.n);
       if (typeof r.timer.fade === 'number' && r.timer.fade >= r.timer.minutes * 60) r.timer.fade = 'auto';
     }); render(); break;
+    case 'nature': edit(r => { r.timer.nature = !r.timer.nature; }); journal.add('nature', { on: current().timer.nature }); render(); break;
+    case 'dynamics': edit(r => { r.dynamics = d.kind as Dynamics; }); journal.add('dynamics', { kind: d.kind }); render(); break;
     case 'fadeType': edit(r => { r.timer.fadeType = d.type as Recipe['timer']['fadeType']; }); render(); break;
     case 'ctab': collectionTab = d.tab as 'mine' | 'catalog'; render(); break;
     case 'openc': switchTo(d.id!); screen = 'player'; render(); break;

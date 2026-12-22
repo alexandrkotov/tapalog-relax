@@ -98,6 +98,13 @@ async function run(name, mode) {
     }
 
     await go('timer');
+    // R47: on by default; its marks follow the length of the timer.
+    await page.click('[data-act="minutes"][data-n="60"]');
+    const nature = await page.textContent('#natureNote');
+    await page.click('[data-act="nature"]');
+    const natureOff = await page.getAttribute('[data-act="nature"]', 'aria-checked');
+    await page.click('[data-act="nature"]');
+    step('«Природа засыпает»: on by default, marks 15 / 40 / 50 of 60 min', /15:00.*40:00.*50:00/.test(nature) && natureOff === 'false' && (await page.getAttribute('[data-act="nature"]', 'aria-checked')) === 'true', nature);
     // R54: eight hours, the last 30 min fading, a plain word about the battery.
     await page.click('[data-act="minutes"][data-n="480"]');
     const nightText = await page.textContent('#nightNote');
@@ -207,6 +214,16 @@ async function run(name, mode) {
     step('category «Шум»: four noises', (await page.$$('.soundtile')).length === 4);
     await page.click('.soundtile[data-src="pink"]');
     step('pink noise joins the composition', (await page.getAttribute('.soundtile[data-src="pink"]', 'aria-pressed')) === 'true');
+    // R42: three kinds, «natural» by default.
+    await go('player');
+    await page.waitForTimeout(450);
+    await go('mixer');
+    const kind = await page.textContent('[data-act="dynamics"][aria-pressed="true"]');
+    await page.click('[data-act="dynamics"][data-kind="dynamic"]');
+    const chosen = await page.textContent('[data-act="dynamics"][aria-pressed="true"]');
+    await page.click('[data-act="undo"]');
+    step('dynamics: natural by default, a choice, undo', kind === 'Естественная' && chosen === 'Динамичная' && (await page.textContent('[data-act="dynamics"][aria-pressed="true"]')) === 'Естественная');
+    await page.click('.pbody [data-act="go"][data-to="library"]');
     // R45: how often an episodic sound comes; the bounds never cross.
     await page.click('[data-act="cat"][data-cat="forest"]');
     await page.click('.soundtile[data-src="owl"]');

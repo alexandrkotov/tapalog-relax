@@ -4,6 +4,7 @@
 
 import { cleanEvery, EPISODIC, EVERY_AUTO, gapOf, isEpisodic, type Every, type Gaps } from '../audio/episodes.ts';
 import { FADE_TYPES, type FadeType } from '../audio/envelope.ts';
+import { isDynamics, type Dynamics } from '../audio/sleep.ts';
 import { silentMix, type MixLevels } from '../audio/protocol.ts';
 import { isSourceId, type SourceId } from '../audio/sources.ts';
 
@@ -27,12 +28,16 @@ export interface TimerConfig {
   /** Fade-out seconds, or automatic (half the session, at most 30 min). */
   fade: number | 'auto';
   fadeType: FadeType;
+  /** «Nature falls asleep» (R47), on by default. */
+  nature: boolean;
 }
 
 export interface Recipe {
   scene: SceneId;
   layers: Layer[];
   timer: TimerConfig;
+  /** How lively the sounds are (R42). */
+  dynamics: Dynamics;
 }
 
 /** «All night» (R54): 8 hours; the automatic fade takes the last 30 minutes. */
@@ -41,7 +46,7 @@ export const DURATIONS = [5, 15, 30, 60, 90, ALL_NIGHT] as const;
 export const ATTACKS = [5, 10, 15, 30] as const;
 
 export function defaultTimer(): TimerConfig {
-  return { minutes: 60, attack: 10, fade: 'auto', fadeType: 'soft' };
+  return { minutes: 60, attack: 10, fade: 'auto', fadeType: 'soft', nature: true };
 }
 
 const level = (x: unknown, fallback: number) =>
@@ -55,6 +60,7 @@ export function cleanTimer(x: unknown): TimerConfig {
   if (t.fade === 'auto' || (typeof t.fade === 'number' && t.fade >= 0 && t.fade < d.minutes * 60)) d.fade = t.fade;
   // 03-Architecture §07: an old recipe without a fade type gets the soft one.
   if (FADE_TYPES.includes(t.fadeType as FadeType)) d.fadeType = t.fadeType as FadeType;
+  if (typeof t.nature === 'boolean') d.nature = t.nature;
   return d;
 }
 
@@ -68,11 +74,11 @@ export function cleanRecipe(x: unknown, fallbackScene: SceneId = 'lake'): Recipe
     const every = isEpisodic(l.source) ? cleanEvery(l.every) : undefined;
     layers.push({ source: l.source, level: level(l.level, 50), on: typeof l.on === 'boolean' ? l.on : true, ...(every === undefined ? {} : { every }) });
   }
-  return { scene: isSceneId(r.scene) ? r.scene : fallbackScene, layers, timer: cleanTimer(r.timer) };
+  return { scene: isSceneId(r.scene) ? r.scene : fallbackScene, layers, timer: cleanTimer(r.timer), dynamics: isDynamics(r.dynamics) ? r.dynamics : 'natural' };
 }
 
 export function cloneRecipe(r: Recipe): Recipe {
-  return { scene: r.scene, layers: r.layers.map(l => ({ ...l })), timer: { ...r.timer } };
+  return { scene: r.scene, layers: r.layers.map(l => ({ ...l })), timer: { ...r.timer }, dynamics: r.dynamics };
 }
 
 export function sameRecipe(a: Recipe, b: Recipe): boolean {

@@ -10,6 +10,7 @@
 import type { Plan } from './envelope.ts';
 import { CALLS, type Gaps } from './episodes.ts';
 import { FOREST_FRAMES, readLoop, RATE } from './nature.ts';
+import type { Dynamics } from './sleep.ts';
 import type { FromWorklet, MixLevels, ToWorklet } from './protocol.ts';
 import { LOOPS } from './sources.ts';
 import workletUrl from './worklet.ts?worker&url';
@@ -200,6 +201,7 @@ export class AudioEngine {
   }
   setMix(mix: MixLevels, glide = 0): void { this.post({ type: 'mix', mix, glide }); }
   setGaps(gaps: Gaps): void { this.post({ type: 'gaps', gaps }); }
+  setDynamics(dynamics: Dynamics): void { this.post({ type: 'dynamics', dynamics }); }
   setBalance(on: boolean): void { this.post({ type: 'balance', on }); }
   setMaster(master: number): void { this.post({ type: 'master', master }); }
   pause(): void { this.post({ type: 'pause' }); }

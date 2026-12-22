@@ -32,6 +32,8 @@ export interface Plan {
   /** Fade-out length before any in-fade extension. */
   fade: number;
   type: FadeType;
+  /** «Nature falls asleep» (R47); absent = off. */
+  nature?: true;
   ext?: Extension;
 }
 
@@ -41,6 +43,7 @@ export interface PlanOptions {
   /** Requested fade-out; 'auto' = min(30 min, D/2). */
   fade?: number | 'auto';
   type?: FadeType;
+  nature?: boolean;
 }
 
 const clamp01 = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x);
@@ -63,7 +66,7 @@ export function makePlan(duration: number, options: PlanOptions = {}): Plan {
   const auto = Math.min(1800, duration / 2);
   // A manual fade is limited to the time left after the fade-in.
   const fade = requested === 'auto' ? auto : Math.max(0, Math.min(requested, duration - attack));
-  return { end: duration, attack, fade, type: options.type ?? 'soft' };
+  return { end: duration, attack, fade, type: options.type ?? 'soft', ...(options.nature ? { nature: true as const } : {}) };
 }
 
 /** Fade-out part only (without the fade-in). */

@@ -48,12 +48,12 @@ function engine(seed = 3): Runner {
 
 describe('T03 · channels, mute and levels (R09–R12, R34)', () => {
   test('P1 reference mix: forest 100, rain 50, surf muted', () => {
-    const r: Recipe = { scene: 'lake', timer: defaultTimer(), layers: [
+    const r: Recipe = { scene: 'lake', timer: defaultTimer(), dynamics: 'natural', layers: [
       { source: 'forest', level: 100, on: true }, { source: 'rain', level: 50, on: true }, { source: 'ocean', level: 40, on: false }] };
     expect(mixOf(r)).toEqual(P1_START);
   });
   test('mute keeps the level and restores it (R10)', () => {
-    const r: Recipe = { scene: 'lake', timer: defaultTimer(), layers: [{ source: 'rain', level: 50, on: false }] };
+    const r: Recipe = { scene: 'lake', timer: defaultTimer(), dynamics: 'natural', layers: [{ source: 'rain', level: 50, on: false }] };
     expect(mixOf(r).rain).toBe(0);
     expect(r.layers[0].level).toBe(50);
     r.layers[0].on = true;

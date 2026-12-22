@@ -9,6 +9,9 @@ export const RATE = 22050;
 /** Greenfield Park loop: 42 s, stereo, 16 bit, 22 050 Hz. */
 export const FOREST_FRAMES = 42 * RATE;
 
+/** Low-pass at 1.2 kHz: the birds of the recording sing above it. */
+const HUSH = 1 - Math.exp(-2 * Math.PI * 1200 / RATE);
+
 export function smoothstep(x: number): number {
   return x * x * (3 - 2 * x);
 }
@@ -52,6 +55,9 @@ export class NatureMix {
   private decay = 0;
   private cursor = 0;
   private i = 0;
+  /** Share of the forest played through a low-pass (R47): its birds go quiet, the leaves stay. */
+  hush = 0;
+  private readonly soft = [0, 0, 0, 0];
 
   constructor(
     private readonly random: () => number,
@@ -114,7 +120,13 @@ export class NatureMix {
     if (rec) {
       // The loop keeps running while the forest is muted, so toggling it
       // resumes the recording naturally instead of restarting it.
-      if (forest) {
+      if (forest && this.hush > 0) {
+        const s = this.soft, x = rec[this.cursor] / 32768, y = rec[this.cursor + 1] / 32768, wet = this.hush;
+        s[0] += (x - s[0]) * HUSH; s[1] += (s[0] - s[1]) * HUSH;
+        s[2] += (y - s[2]) * HUSH; s[3] += (s[2] - s[3]) * HUSH;
+        l += forest * (x + (s[1] - x) * wet);
+        r += forest * (y + (s[3] - y) * wet);
+      } else if (forest) {
         l += forest * rec[this.cursor] / 32768;
         r += forest * rec[this.cursor + 1] / 32768;
       }

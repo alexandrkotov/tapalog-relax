@@ -4,6 +4,7 @@
 
 import { makePlan, type Plan } from '../audio/envelope.ts';
 import type { Gaps } from '../audio/episodes.ts';
+import type { Dynamics } from '../audio/sleep.ts';
 import type { CoreStatus, FromWorklet, MixLevels } from '../audio/protocol.ts';
 import { SCENE_GLIDE_SECONDS } from '../audio/core.ts';
 import type { TimerConfig } from '../model/recipe.ts';
@@ -14,6 +15,7 @@ export interface SessionInput {
   mix: MixLevels;
   /** Pauses of the episodic sounds (R45). */
   gaps: Gaps;
+  dynamics: Dynamics;
   /** 0…100 */
   master: number;
   timer: TimerConfig;
@@ -45,6 +47,7 @@ export interface EnginePort {
   start(runId: number, plan: Plan, mix: MixLevels, master: number, speed?: number, balance?: boolean): void;
   setMix(mix: MixLevels, glide?: number): void;
   setGaps(gaps: Gaps): void;
+  setDynamics(dynamics: Dynamics): void;
   setBalance(on: boolean): void;
   setMaster(master: number): void;
   pause(): void;
@@ -162,7 +165,7 @@ export class Session {
     // The night repeat keeps the fade type of the composition and never
     // changes the composition or the normal master (03-Architecture §04).
     this.plan = night
-      ? makePlan(NIGHT_MINUTES * 60, { attack: NIGHT_ATTACK, type: s.timer.fadeType })
+      ? makePlan(NIGHT_MINUTES * 60, { attack: NIGHT_ATTACK, type: s.timer.fadeType, nature: s.timer.nature })
       : planFor(s.timer);
     this.set('preparing');
     this.cancelIdle();
@@ -184,6 +187,7 @@ export class Session {
     // The mix may have changed while loading: read it again.
     const now = this.input();
     this.engine.setGaps(now.gaps);
+    this.engine.setDynamics(now.dynamics);
     this.engine.start(runId, this.plan, now.mix, this.masterOf(now), this.speed, now.balance);
     this.journal.add(night ? 'start-night' : 'start', { runId, minutes: night ? NIGHT_MINUTES : s.timer.minutes, plan: this.plan, mix: compact(now.mix), master: now.master, played: Math.round(this.masterOf(now) * 100), balance: now.balance, speed: this.speed });
     this.writeMarker(0);
@@ -237,6 +241,7 @@ export class Session {
     const s = this.input();
     const seconds = glide === true ? SCENE_GLIDE_SECONDS : typeof glide === 'number' ? glide : 0;
     this.engine.setGaps(s.gaps);
+    this.engine.setDynamics(s.dynamics);
     this.engine.setMix(s.mix, this.state === 'playing' ? seconds : 0);
     this.engine.setMaster(this.masterOf(s));
     this.engine.setBalance(s.balance);
@@ -254,7 +259,7 @@ export class Session {
         if (m.status.runId !== this.runId) return;
         this.status = m.status;
         if (m.type === 'tick') {
-          this.journal.add('tick', { t: round(m.status.t), env: round(m.status.envelope, 4), peak: round(m.status.peak, 4), audioWall: m.wall });
+          this.journal.add('tick', { t: round(m.status.t), env: round(m.status.envelope, 4), peak: round(m.status.peak, 4), sleep: m.status.sleep ? round(m.status.sleep, 2) : undefined, audioWall: m.wall });
           this.writeMarker(m.status.t);
         } else if (this.now() - this.lastMarker > 15000 && this.state === 'playing') {
           this.writeMarker(m.status.t);
@@ -370,7 +375,7 @@ export class Session {
 }
 
 export function planFor(t: TimerConfig): Plan {
-  return makePlan(t.minutes * 60, { attack: t.attack, fade: t.fade, type: t.fadeType });
+  return makePlan(t.minutes * 60, { attack: t.attack, fade: t.fade, type: t.fadeType, nature: t.nature });
 }
 
 /** Journal form of a mix: only the sources that sound. */

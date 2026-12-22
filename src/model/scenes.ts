@@ -24,11 +24,11 @@ export function sceneRecipe(id: SceneId): Recipe {
   return {
     scene: scene.id,
     layers: scene.layers.map(([source, level]) => ({ source, level, on: true })),
-    timer: defaultTimer(),
+    timer: defaultTimer(), dynamics: 'natural',
   };
 }
 
 /** R04 proposal: a new user without a choice gets rain as a quick example. */
 export function quickExample(): Recipe {
-  return { scene: 'cabin', layers: [{ source: 'rain', level: SOURCES.rain.start, on: true }], timer: defaultTimer() };
+  return { scene: 'cabin', layers: [{ source: 'rain', level: SOURCES.rain.start, on: true }], timer: defaultTimer(), dynamics: 'natural' };
 }

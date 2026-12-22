@@ -41,6 +41,9 @@ export function cleanEvery(x: unknown): Every | undefined {
   return ok(a) && ok(b) && a <= b ? [a, b] : undefined;
 }
 
+/** Range of an episode's loudness (dB) and side; set by the dynamics (R42). */
+export interface Variety { up: number; down: number; side: number }
+
 abstract class Episodes {
   left = 0;
   right = 0;
@@ -48,6 +51,10 @@ abstract class Episodes {
   private gap: Gap;
   private wait = 0;
   private active = false;
+  /** Falling asleep (R47): pauses grow, and at last nothing new begins. */
+  stretch = 1;
+  open = true;
+  variety: Variety = { up: 1.5, down: 2, side: 0.2 };
 
   constructor(seed: number, gap: Gap) {
     this.r = seeded(seed);
@@ -88,11 +95,22 @@ abstract class Episodes {
       if (this.play()) return;
       this.active = false;
       this.left = this.right = 0;
-      this.wait = this.draw();
-    } else if (--this.wait <= 0) {
+      this.wait = Math.round(this.draw() * this.stretch);
+    } else if (this.open && --this.wait <= 0) {
       this.active = true;
       this.begin();
     }
+  }
+
+  /** Gain of one episode: anywhere between the quietest and the loudest. */
+  protected loudness(): number {
+    const { up, down } = this.variety;
+    return Math.pow(10, (this.r() * (up + down) - down) / 20);
+  }
+
+  /** Angle of one episode for equal-power panning. */
+  protected angle(): number {
+    return (0.5 + (this.r() * 2 - 1) * this.variety.side) * Math.PI / 2;
   }
 
   protected abstract begin(): void;
@@ -143,9 +161,9 @@ export class CallVoice extends Episodes {
     this.current = this.current < 0 ? Math.floor(this.r() * n) : (this.current + 1 + Math.floor(this.r() * (n - 1))) % n;
     [this.from, this.length] = this.cues[this.current];
     this.at = 0;
-    // Within what one bird does by itself: ±3 % of pitch and speed, ±2 dB, another branch.
+    // Within what one bird does by itself: ±3 % of pitch and speed, another branch.
     this.rate = 0.97 + 0.06 * this.r();
-    const g = Math.pow(10, (this.r() * 4 - 2) / 20) * Math.SQRT2 / 32768, pan = (0.3 + 0.4 * this.r()) * Math.PI / 2;
+    const g = this.loudness() * Math.SQRT2 / 32768, pan = this.angle();
     this.gl = g * Math.cos(pan);
     this.gr = g * Math.sin(pan);
   }
@@ -187,7 +205,7 @@ export class ThunderVoice extends Episodes {
     this.i = 0;
     let power = 0;
     for (let q = 0; q < this.rolls.length; q++) {
-      const o = this.rolls[q], amp = q ? 0.35 + 0.65 * r() : 0.7, pan = (0.3 + 0.4 * r()) * Math.PI / 2;
+      const o = this.rolls[q], amp = q ? 0.35 + 0.65 * r() : 0.7, pan = this.angle();
       o.at = q ? 0.6 + r() * THUNDER_SECONDS * 0.45 : 0;
       o.up = 1.2 + 1.2 * r();
       o.down = 1.6 + 2.6 * r();
@@ -199,8 +217,8 @@ export class ThunderVoice extends Episodes {
       power += amp * amp;
     }
     for (const s of [...this.low, ...this.high]) s.fill(0);
-    // Near or far, ±1.5 dB.
-    this.gain = THUNDER_GAIN / Math.sqrt(power) * Math.pow(10, (r() * 3 - 1.5) / 20);
+    // Near or far.
+    this.gain = THUNDER_GAIN / Math.sqrt(power) * this.loudness();
   }
 
   private finish(c: 0 | 1, x: number): number {

@@ -81,6 +81,7 @@ class FakeEngine implements EnginePort {
   start(_runId: number, plan: Plan, mix: MixLevels, master: number) { this.calls.push('start'); this.started.push({ plan, mix, master }); }
   setMix() { this.calls.push('mix'); }
   setGaps() { /* not looked at here */ }
+  setDynamics() { /* not looked at here */ }
   setBalance() {}
   setMaster(m: number) { this.masters.push(m); }
   pause() { this.calls.push('pause'); }
@@ -90,13 +91,13 @@ class FakeEngine implements EnginePort {
   async idle() { this.calls.push('idle'); }
 }
 
-const status = (runId: number, t: number): CoreStatus => ({ runId, state: 'playing', t, end: 900, envelope: 1, peak: 0.3, limited: 0, rendered: 0 });
+const status = (runId: number, t: number): CoreStatus => ({ runId, state: 'playing', t, end: 900, envelope: 1, peak: 0.3, limited: 0, rendered: 0, sleep: 0 });
 
 let engine: FakeEngine, journal: Journal, input: SessionInput, session: Session;
 beforeEach(() => {
   engine = new FakeEngine();
   journal = new Journal(new MemoryStore());
-  input = { mix: { ...silentMix(), forest: 1 }, gaps: EVERY_AUTO, master: 40, timer: defaultTimer(), balance: true, autoResume: true };
+  input = { mix: { ...silentMix(), forest: 1 }, gaps: EVERY_AUTO, dynamics: 'natural', master: 40, timer: defaultTimer(), balance: true, autoResume: true };
   session = new Session(engine, journal, new MemoryStore(), () => input);
 });
 const ctx = (state: string) => session.handle({ type: 'context', state });

@@ -5,7 +5,7 @@ import { EngineCore, PEAK_CEILING, SCENE_GLIDE_SECONDS } from '../src/audio/core
 import { makePlan } from '../src/audio/envelope.ts';
 import { NatureMix, RATE, seeded } from '../src/audio/nature.ts';
 import { silentMix, type MixLevels } from '../src/audio/protocol.ts';
-import { createVoice, EXTRA_SOURCES, LoopVoice, SOURCES } from '../src/audio/sources.ts';
+import { createVoice, EXTRA_SOURCES, LoopVoice, SOURCE_IDS, SOURCES } from '../src/audio/sources.ts';
 import { fan, forest } from './helpers.ts';
 
 const loop = forest();
@@ -90,7 +90,8 @@ describe('R05 · scene change while playing', () => {
     for (let k = 0; k < RATE * 12 / n; k++) c.render(l, r, n);
     const t0 = c.time;
     c.setMix(mix({ fire: 0.8 }), SCENE_GLIDE_SECONDS);
-    const lv = (c as unknown as { level: MixLevels }).level;
+    const raw = (c as unknown as { level: Float64Array }).level;
+    const lv = Object.defineProperties({}, Object.fromEntries(SOURCE_IDS.map((id, k) => [id, { get: () => raw[k] }]))) as MixLevels;
     let worst = 0, prevForest = lv.forest;
     for (let k = 0; k < RATE * 5 / n; k++) {
       c.render(l, r, n);
@@ -112,7 +113,8 @@ describe('R05 · scene change while playing', () => {
     const n = 256, l = new Float32Array(n), r = new Float32Array(n);
     c.setMix(mix({ fire: 1 }), 4);
     for (let k = 0; k < RATE * 2 / n; k++) c.render(l, r, n);
-    const lv = (c as unknown as { level: MixLevels }).level;
+    const raw = (c as unknown as { level: Float64Array }).level;
+    const lv = Object.defineProperties({}, Object.fromEntries(SOURCE_IDS.map((id, k) => [id, { get: () => raw[k] }]))) as MixLevels;
     const mid = lv.fire;
     expect(mid).toBeGreaterThan(0.5);
     expect(mid).toBeLessThan(1);
