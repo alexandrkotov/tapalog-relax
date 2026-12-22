@@ -22,7 +22,7 @@ import { tasteOf, type Taste } from './model/composer.ts';
 import { cleanPlace, defaultPlace } from './audio/space.ts';
 import { clockText, digitOpacity, NightClock } from './ui/night.ts';
 import { icon, sourceIcon, sourceTint } from './ui/art.ts';
-import { scenePicture, sceneStage } from './ui/scene.ts';
+import { pictures, ready, scenePicture, sceneStage } from './ui/scene.ts';
 import { cleanLook, envOf, MOTIONS, motionOf, SEASONS, TIMES, WEATHERS, type Env, type Look, type Motion } from './model/surroundings.ts';
 import { $, clock, escape, h } from './ui/dom.ts';
 import { DICTS, lang, sceneName, setLang, sourceName, sourceNote, t, type MessageKey } from './ui/i18n.ts';
@@ -528,13 +528,14 @@ function paintScene(): boolean {
   if (key === shownStage) return false;
   shownStage = key;
   const bg = root.querySelector<HTMLElement>('.bg') ?? root.insertBefore(h('div', { class: 'bg' }), root.firstChild);
-  bg.dataset.scene = scene;
   const layer = h('div', { class: 'bg-layer' });
   layer.innerHTML = sceneStage(scene, env, motion);
   bg.append(layer);
-  requestAnimationFrame(() => layer.classList.add('in'));
-  // Older layers leave after the cross-fade.
-  setTimeout(() => { while (bg.children.length > 1) bg.firstElementChild!.remove(); }, 1600);
+  void ready(pictures(scene, env.time, env.season)).then(() => {
+    requestAnimationFrame(() => layer.classList.add('in'));
+    // The layers below leave after the cross-fade.
+    setTimeout(() => { while (layer.previousElementSibling) layer.previousElementSibling.remove(); }, 1600);
+  });
   return true;
 }
 
@@ -550,7 +551,7 @@ function sceneHtml(): string {
   const row = (title: MessageKey, now: MessageKey | null, body: string) =>
     `<div class="lookrow" role="group" aria-label="${t(title)}"><p class="mini"><span>${t(title)}</span>${now ? `<b>${t('look.now', { x: t(now).toLowerCase() })}</b>` : ''}</p>${body}</div>`;
   const follows = look.weather === 'sounds';
-  return row('look.time', look.time === 'auto' ? `time.${env.time}` : null,
+  return (onScreen().scene === 'fireplace' ? `<p class="mini">${t('look.inside')}</p>` : '') + row('look.time', look.time === 'auto' ? `time.${env.time}` : null,
       `<div class="pick five">${(['auto', ...TIMES] as const).map(v => choice('time', v, v === 'auto' ? 'look.auto' : `time.${v}`, look.time === v)).join('')}</div>`) +
     row('look.season', look.season === 'auto' ? `season.${env.season}` : null,
       `<div class="pick five">${(['auto', ...SEASONS] as const).map(v => choice('season', v, v === 'auto' ? 'look.auto' : `season.${v}`, look.season === v)).join('')}</div>`) +

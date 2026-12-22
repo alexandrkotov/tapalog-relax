@@ -17,7 +17,7 @@ P3 was the closed-beta build for the night:
 - the screen is kept on while the clock is shown, with a choice for after the timer;
 - after a call the sound may come back over 5 seconds; removed headphones always need a tap.
 
-The clock lives in the app while the screen is on: iOS does not show it over the lock screen. Scene backgrounds and four of the sounds (stream, wind, fire, crickets) are temporary.
+The clock lives in the app while the screen is on: iOS does not show it over the lock screen. Four of the sounds (stream, wind, fire, crickets) are temporary.
 
 ## Layout
 
@@ -55,5 +55,7 @@ npm run iphone
 - P1, P2 and P3 implementation: Claude Code.
 
 ## Sources
+
+Scene pictures (`src/assets/scenes/`): made with AI in ChatGPT for this project by Astra.
 
 Forest: "Greenfield Park 08:23 Forest with birds" by Pjkasinski3, [Freesound #171699](https://freesound.org/people/Pjkasinski3/sounds/171699/), CC0 1.0.

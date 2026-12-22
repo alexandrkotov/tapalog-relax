@@ -10,7 +10,7 @@ import { extname, join, normalize } from 'node:path';
 import { chromium, webkit } from 'playwright-core';
 
 const DIST = new URL('../dist/', import.meta.url).pathname;
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.wav': 'audio/wav', '.svg': 'image/svg+xml', '.png': 'image/png', '.md': 'text/markdown; charset=utf-8' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.wav': 'audio/wav', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.md': 'text/markdown; charset=utf-8' };
 
 const server = createServer(async (req, res) => {
   let path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -649,7 +649,7 @@ async function sceneSmoke(name) {
     const top = sel => page.locator('.bg-layer').last().locator(sel).count();
     const look = async (k, v) => { await page.click(`[data-act="look"][data-k="${k}"][data-v="${v}"]`); };
     const pressed = k => page.evaluate(k => [...document.querySelectorAll(`[data-k="${k}"][aria-pressed="true"]`)].map(b => b.dataset.v).join(), k);
-    const picture = () => page.locator('.bg-layer').last().evaluate(n => n.innerHTML.replace(/\be\d+(?=[a-z])/g, 'e'));
+    const picture = () => page.locator('.bg-layer').last().evaluate(n => n.innerHTML.replace(/--at:[^"]*/, ''));
     await page.goto(base);
     await page.click('[data-act="pick"][data-id="scene:cabin"]');
     await page.click('[data-act="open"]');
@@ -684,8 +684,7 @@ async function sceneSmoke(name) {
     const id = await page.textContent('#npName');
     await page.click('#npNext');
     step('the next scene from the panel, the choice stays', (await page.textContent('#npName')) !== id && await pressed('weather') === 'rain' && await page.locator('.panel.scene.open').count() === 1);
-    await page.waitForTimeout(1900);
-    step('the old picture leaves after the cross-fade', await page.locator('.bg-layer').count() === 1);
+    step('the old picture leaves after the cross-fade', await page.waitForFunction(() => document.querySelectorAll('.bg-layer').length === 1, null, { timeout: 6000 }).then(() => true, () => false));
     const evs = await journal(page);
     step('the sound was never restarted or stopped', evs.filter(e => e.ev === 'start').length === 1 && !evs.some(e => e.ev === 'end'));
     await page.click('#npClose');
@@ -697,7 +696,7 @@ async function sceneSmoke(name) {
     await page.reload();
     await page.waitForSelector('.dock');
     await page.click('.dock [data-to="scene"]');
-    step('after a restart without a network the choice is kept', [await pressed('time'), await pressed('season'), await pressed('weather'), await pressed('motion')].join() === 'night,winter,rain,lively' && await top('.rain') === 2);
+    step('after a restart without a network the choice is kept and the picture is there', [await pressed('time'), await pressed('season'), await pressed('weather'), await pressed('motion')].join() === 'night,winter,rain,lively' && await top('.rain') === 2 && await page.evaluate(() => { const i = new Image(); i.src = getComputedStyle([...document.querySelectorAll('.photo')].at(-1)).backgroundImage.match(/url\("([^"]+webp[^"]*)"\)/)[1]; return i.decode().then(() => i.naturalWidth === 1024, () => false); }));
     step('the location was never asked for', await page.evaluate(() => window.asked) === 0);
 
     const quiet = await browser.newContext({ locale: 'ru-RU', viewport: { width: 393, height: 805 }, reducedMotion: 'reduce' });

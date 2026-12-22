@@ -24,34 +24,40 @@ a{color:#8cdbd3}
 /* The scene (R06–R08): a stage of 390 × 844 that covers the window. Its layers
    only move or fade. */
 .stage{position:absolute;left:50%;top:50%;height:max(100%,100vw*844/390);height:max(100cqh,100cqw*844/390);aspect-ratio:390/844;transform:translate(-50%,-50%);overflow:hidden;contain:strict}
-.stage>svg,.lay,.lay>svg,.flame,.flame>svg{position:absolute;inset:0;width:100%;height:100%;display:block}
-.stage .clouds{inset:0 auto auto 0;width:200%;height:36%;animation:drift 160s linear infinite}
-.stage .clouds>svg{width:50%;overflow:visible}.stage .clouds>svg:nth-child(2){left:50%}.stage .clouds>svg:nth-child(3){left:-50%}
-.stage .clouds.fast{animation-duration:80s}
-.rain{inset:-260px 0 0 0!important;width:calc(100% + 40px)!important;height:auto!important;background-size:130px 260px;animation:rain 1.5s linear infinite;opacity:.75}
+.world,.photo,.lay,.lay>svg,.glow{position:absolute;inset:0;width:100%;height:100%;display:block}
+.photo{background-size:cover;background-position:center}
+.photo.dusk{opacity:.45}
+.world{animation:sway 60s ease-in-out var(--at) infinite alternate}
+.rain{inset:-260px 0 0 0;width:calc(100% + 40px);height:auto;background-size:130px 260px;animation:rain 1.5s linear infinite;opacity:.75}
 .rain.far{background-size:97.5px 195px;animation:rainfar 2.1s linear infinite;opacity:.45}
-.snow{inset:-180px 0 0 0!important;height:auto!important;background-size:180px 180px;animation:snow 13s linear infinite;opacity:.9}
+.snow{inset:-180px 0 0 0;height:auto;background-size:180px 180px;animation:snow 13s linear infinite;opacity:.9}
 .snow.far{background-size:120px 120px;animation:snowfar 15s linear infinite;opacity:.6}
-.fog{inset:38% -40% 8% -40%!important;width:auto!important;height:auto!important;background:radial-gradient(50% 42% at 30% 50%,var(--t),#0000),radial-gradient(48% 36% at 72% 40%,var(--t),#0000);opacity:.75;animation:fog 46s ease-in-out infinite alternate}
-.fog.two{inset:52% -40% -6% -40%!important;opacity:.6;animation-duration:61s;animation-direction:alternate-reverse}
-.flock{position:absolute;left:-24%;top:27%;width:90px;height:30px;animation:flock 52s linear infinite}
-.flock i{position:absolute;width:17px;height:7px}.flock svg{display:block;width:100%;animation:flap 1.1s ease-in-out infinite alternate}
+.haze{position:absolute;inset:0 -40% 45% -40%;background:radial-gradient(45% 40% at 25% 30%,var(--t),#0000),radial-gradient(50% 45% at 75% 22%,var(--t),#0000);animation:fog 60s ease-in-out infinite alternate}
+.haze.fast{animation-duration:22s}
+.fog{inset:38% -40% 8% -40%;width:auto;height:auto;background:radial-gradient(50% 42% at 30% 50%,var(--t),#0000),radial-gradient(48% 36% at 72% 40%,var(--t),#0000);opacity:.75;animation:fog 46s ease-in-out infinite alternate}
+.fog.two{inset:52% -40% -6% -40%;opacity:.6;animation-duration:61s;animation-direction:alternate-reverse}
+.flock{position:absolute;left:-24%;top:15%;width:90px;height:30px;animation:flock 52s linear infinite}
+.flock i{position:absolute;width:15px;height:6px}.flock svg{display:block;width:100%;animation:flap 1.1s ease-in-out infinite alternate}
 .flock i:nth-child(2) svg{animation-duration:1.3s}
-.fly{position:absolute;width:5px;height:5px;border-radius:50%;background:#e9f59a;box-shadow:0 0 9px 3px #dff07a77;animation:fly 7s ease-in-out infinite}
+.fly{position:absolute;width:4px;height:4px;border-radius:50%;background:#e9f59a;box-shadow:0 0 9px 3px #dff07a77;animation:fly 7s ease-in-out infinite}
 .fly:nth-of-type(2n){animation-duration:9s}
 .leaf{position:absolute;top:-3%;width:9px;height:6px;border-radius:80% 10%;background:var(--c);animation:leaf 19s linear infinite}
 .leaf.spring{width:6px;height:5px}
-.smoke{position:absolute;left:66.4%;top:50%;width:18px;height:18px;border-radius:50%;background:radial-gradient(#d5dde3aa,#d5dde300 70%);animation:smoke 10s linear infinite}
-.glint{animation:glint 8s ease-in-out infinite alternate}
-.flame{transform-origin:50% 82%;animation:flame 2.6s ease-in-out infinite alternate}
+/* From the chimney of the cabin. */
+.smoke{position:absolute;left:73.5%;top:23.5%;width:18px;height:18px;border-radius:50%;background:radial-gradient(#d5dde3aa,#d5dde300 70%);animation:smoke 10s linear infinite}
+.glint{position:absolute;left:0;width:100%;background-size:100% 100%;opacity:.35;animation:glint 9s ease-in-out infinite alternate}
+.glint.dim{animation-name:glintdim}
+.glow{background:radial-gradient(60% 30% at 50% 38%,#ff8a2c66,#ff7b2900);animation:glow 2.6s ease-in-out infinite alternate}
+.m-lively .world{animation-name:swaymore}
 .m-lively .rain{animation-duration:.9s}.m-lively .rain.far{animation-duration:1.3s}
 .m-lively .snow{animation-duration:8s}.m-lively .snow.far{animation-duration:10s}
-.m-lively .clouds{animation-duration:80s}.m-lively .clouds.fast{animation-duration:45s}
-.m-lively .fog{animation-duration:24s}.m-lively .flock{animation-duration:30s}.m-lively .glint{animation-duration:3.5s}
-.m-lively .flame{animation-duration:1.1s}.m-lively .leaf{animation-duration:12s}
-.m-still *{animation:none!important}
+.m-lively .haze{animation-duration:30s}.m-lively .haze.fast{animation-duration:14s}
+.m-lively .fog{animation-duration:24s}.m-lively .flock{animation-duration:30s}.m-lively .glint{animation-duration:4s}
+.m-lively .glow{animation-duration:1.2s}.m-lively .leaf{animation-duration:12s}
+.m-still,.m-still *{animation:none!important}
 .m-still .flock{left:22%}.m-still .fly{opacity:.8}.m-still .leaf{display:none}.m-still .smoke{transform:translateY(-34px) scale(1.7);opacity:.5}
-@keyframes drift{to{transform:translateX(-50%)}}
+@keyframes sway{from{transform:none}to{transform:scale(1.035)}}
+@keyframes swaymore{from{transform:none}to{transform:scale(1.08)}}
 @keyframes rain{to{transform:translate(-32.5px,260px)}}
 @keyframes rainfar{to{transform:translate(-24.4px,195px)}}
 @keyframes snow{50%{transform:translate(12px,90px)}to{transform:translate(0,180px)}}
@@ -62,8 +68,9 @@ a{color:#8cdbd3}
 @keyframes fly{0%,100%{opacity:0;transform:none}30%{opacity:1}55%{opacity:.2;transform:translate(16px,-20px)}75%{opacity:.9}}
 @keyframes leaf{to{transform:translate(-190px,940px) rotate(900deg)}}
 @keyframes smoke{from{opacity:0;transform:none}20%{opacity:.8}to{opacity:0;transform:translate(30px,-120px) scale(3.4)}}
-@keyframes glint{from{opacity:.55;transform:translateX(-7px)}to{opacity:1;transform:translateX(7px)}}
-@keyframes flame{from{transform:none;opacity:.9}to{transform:scale(1.03,1.07);opacity:1}}
+@keyframes glint{from{opacity:.15;transform:translateX(-9px)}to{opacity:.45;transform:translateX(9px)}}
+@keyframes glintdim{from{opacity:.06;transform:translateX(-9px)}to{opacity:.2;transform:translateX(9px)}}
+@keyframes glow{from{opacity:.2;transform:scale(.98)}45%{opacity:.6}to{opacity:.95;transform:scale(1.04)}}
 /* Nothing moves where the scene is hardly seen or not at all. */
 .bg:has(~.view.dim) .stage *,.night-on .stage *{animation-play-state:paused!important}
 /* No blur over a moving picture: it would be computed anew for every frame. */
@@ -101,7 +108,9 @@ h3{margin:8px 2px 0;font-size:13px;letter-spacing:.12em;text-transform:uppercase
 /* Gallery and collection tiles */
 .tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .tile{position:relative;padding:0;overflow:hidden;aspect-ratio:4/5;border-radius:20px;display:block;width:100%;text-align:left;border:2px solid #ffffff20}
-.tile svg.thumb{position:absolute;inset:0;width:100%;height:100%}
+/* A picture keeps its face, a little above the middle, in any frame. */
+img.art,img.thumb{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 36%}
+.tile img.thumb{position:absolute;inset:0}
 .tile-name{position:absolute;left:0;right:0;bottom:0;padding:26px 12px 10px;background:linear-gradient(#0000,#061019e6);font-weight:600;font-size:15px}
 .tile.chosen{border-color:#bcf4d6;box-shadow:0 0 0 2px #bcf4d655}
 .tile .fav{position:absolute;top:8px;left:8px;color:#ffd27a}
@@ -154,7 +163,7 @@ h3{margin:8px 2px 0;font-size:13px;letter-spacing:.12em;text-transform:uppercase
 .scrim.on:has(+.panel.scene){opacity:0}
 .view>*{transition:opacity .3s}
 main:has(>.panel.scene.open) .view :is(.hero,.center,.transport,.session-row,.dock){opacity:0}
-main:has(>.panel.scene.open) .bg:not([data-scene=fireplace]){transform:translateY(-29%)}
+main:has(>.panel.scene.open) .bg{transform:translateY(-13%)}
 .np .step{display:none}
 .panel.scene .np{grid-template-columns:44px minmax(0,1fr) 44px 44px;gap:4px}
 .panel.scene .np .step{display:grid}.panel.scene .np .pp{display:none}
@@ -275,7 +284,6 @@ input[type=range]{width:100%;min-width:0;margin:0;height:40px;accent-color:#8cdb
 .kinds button[aria-pressed=true]{background:#16403a;border-color:#bcf4d6;box-shadow:0 0 0 1px #bcf4d6}
 .made{position:relative;border-radius:26px;overflow:hidden;border:1px solid #ffffff2e;display:grid;gap:12px;padding:16px 14px 14px;isolation:isolate}
 .made .pic{position:absolute;inset:0;z-index:-1}
-.made .pic svg.art{width:100%;height:100%;display:block}
 .made .pic::after{content:'';position:absolute;inset:0;background:linear-gradient(#0610194d,#061019d0 55%,#061019f0)}
 .made-top{display:grid;grid-template-columns:minmax(0,1fr) 72px;gap:12px;align-items:center;min-height:92px}
 .made h3{margin:0;font:500 25px/1.15 Georgia,serif;text-shadow:0 2px 12px #000a;text-transform:none;letter-spacing:0;color:#eff7fa}
@@ -356,7 +364,7 @@ pre.log{margin:0;max-height:38svh;overflow:auto;font:11px/1.45 ui-monospace,Menl
 .night-on,.night-on body{background:#000}
 #night{position:fixed;inset:0;z-index:50;background:#000;display:grid;place-items:center;touch-action:none;-webkit-user-select:none;user-select:none;overflow:hidden;--night-color:#ff2e21}
 #night .night-bg{position:absolute;inset:0;opacity:.09}
-#night .night-bg svg{width:100%;height:100%;display:block}
+#night .night-bg img{object-position:50% 50%}
 #night .digits{position:relative;font:200 min(27vw,30vh)/1 -apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.02em;transition:transform 30s linear,opacity .3s;white-space:nowrap}
 #night .night-msg{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 18%);margin:0;text-align:center;font-size:17px;color:var(--night-color);opacity:0;transition:opacity .4s}
 #night .night-msg.on{opacity:.45}
@@ -371,14 +379,13 @@ pre.log{margin:0;max-height:38svh;overflow:auto;font:11px/1.45 ui-monospace,Menl
 .ncards{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .ncard{display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 6px 10px;font-size:13px;line-height:1.2;text-align:center;border-radius:18px}
 .ncard i{position:relative;width:100%;aspect-ratio:3/4;border-radius:12px;background:#000;display:grid;place-items:center;overflow:hidden;font-style:normal}
-.ncard i svg.art{position:absolute;inset:0;width:100%;height:100%;opacity:.35}
+.ncard i img.art{position:absolute;inset:0;opacity:.35}
 .ncard i b{position:relative;color:#ff2e21;opacity:.5;font-weight:300;font-size:17px}
 .ncard.autolock i{background:#0e2230}
 .ncard.autolock i .ic{width:30px;height:30px;color:#d7e6ee}
 .ncard[aria-pressed="true"]{border-color:#bcf4d6;background:#16403acc}
 .nightface{position:relative;width:100%;height:150px;border-radius:18px;background:#000;display:grid;place-items:center;overflow:hidden;padding:0}
 .nightface .nf-bg{position:absolute;inset:0}
-.nightface .nf-bg svg{width:100%;height:100%;display:block}
 .nightface .nf-digits{position:relative;font:200 64px/1 -apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .swatches{display:flex;gap:10px}
 .swatch{width:34px;height:34px;min-height:34px;padding:0;border-radius:50%;border:2px solid transparent}
