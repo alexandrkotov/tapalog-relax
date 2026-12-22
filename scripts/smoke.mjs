@@ -55,7 +55,7 @@ async function run(name, mode) {
   const text = async sel => (await page.textContent(sel))?.trim() ?? '';
   // The accelerated-mode warning stays until hidden; hide it like a user would.
   const hideNotices = async () => { for (const b of await page.$$('#toasts .toast button:last-child')) await b.click(); };
-  const go = async to => { await hideNotices(); await page.click(`[data-act="go"][data-to="${to}"]`); await page.waitForSelector(`.view[data-screen="${to}"]`); };
+  const go = async to => { await hideNotices(); await page.click(to === 'player' && await page.$('.panel.open') ? '#npClose' : `.view [data-act="go"][data-to="${to}"]`); await page.waitForSelector(['mixer', 'library', 'timer'].includes(to) ? `.panel.open[data-screen="${to}"]` : `.view[data-screen="${to}"]`); };
   const stateIs = prefix => page.waitForFunction(p => document.querySelector('#state')?.textContent.startsWith(p), prefix, { timeout: 30000 });
   try {
     await page.goto(base + '?speed=120');
@@ -99,7 +99,7 @@ async function run(name, mode) {
 
     await go('timer');
     await page.click('[data-act="minutes"][data-n="5"]');
-    await page.click('.view [data-act="go"][data-to="player"].mint');
+    await page.click('.pbody [data-act="go"][data-to="player"].mint');
     await hideNotices();
     await page.click('#play');
     const start = await waitFor(page, 'start');
@@ -110,7 +110,8 @@ async function run(name, mode) {
 
     // Mixer: a live change keeps the timer, compare plays the original while held.
     await go('mixer');
-    await page.click('[data-act="select"][data-src="rain"]');
+    step('mixer opens over the player, a slider on every sound', await page.isVisible('#hero') && (await page.$$('.track input[type=range]')).length === 2);
+    step('strip: name, sounds and time while playing', (await text('#npName')) === await text('.hero .title') && /Огонь · Дождь\d/.test(await text('#npInfo')), await text('#npInfo'));
     await page.fill('[data-level="rain"]', '20');
     await page.dispatchEvent('[data-level="rain"]', 'change');
     step('level change makes a draft', await page.isVisible('.draft-row') && (await text('#pct-rain')) === '20%');
@@ -130,10 +131,15 @@ async function run(name, mode) {
     await page.fill('#nameInput', 'Мой вечер');
     await page.click('#nameOk');
     await waitFor(page, 'save-new');
-    step('save as new', (await text('.bar h2')) === 'Мой вечер');
+    step('save as new', (await text('#npName')) === 'Мой вечер');
+    await page.click('[data-act="remove"][data-src="rain"]');
+    const one = (await page.$$('.track')).length;
+    await page.click('[data-act="undo"]');
+    step('the cross takes a sound out, undo brings it back', one === 1 && (await page.$$('.track')).length === 2);
     const passing = await page.$$eval('#toasts [data-passing]', n => n.length);
-    await page.evaluate(() => document.querySelector('[data-act="go"][data-to="player"]').click());
-    await page.waitForSelector('.view[data-screen="player"]');
+    await page.evaluate(() => document.querySelector('#npClose').click());
+    await page.waitForSelector('.panel:not(.open)', { state: 'attached' });
+    await page.waitForTimeout(450);
     step('passing notices leave on a screen change', passing > 0 && (await page.$$eval('#toasts [data-passing]', n => n.length)) === 0, passing + ' before');
 
     // Scene change while playing: glide, same session.
@@ -185,7 +191,7 @@ async function run(name, mode) {
 
     // R52, R55, R56: noise from the library while the browser is offline.
     await page.click('.dock [data-act="go"][data-to="library"]');
-    await page.waitForSelector('.view[data-screen="library"]');
+    await page.waitForSelector('.panel.open[data-screen="library"]');
     const names = await page.$$eval('.soundtile b', n => n.map(x => x.textContent));
     const perRow = await page.$$eval('.soundtile', n => n.filter(x => x.offsetTop === n[0].offsetTop).length);
     step('library: twelve sounds, three in a row', names.length === 12 && perRow === 3, names.join(', '));
@@ -194,8 +200,21 @@ async function run(name, mode) {
     step('category «Шум»: four noises', (await page.$$('.soundtile')).length === 4);
     await page.click('.soundtile[data-src="pink"]');
     step('pink noise joins the composition', (await page.getAttribute('.soundtile[data-src="pink"]', 'aria-pressed')) === 'true');
-    await page.click('.bar [data-act="go"][data-to="player"][aria-label]:last-child');
-    await page.waitForSelector('.view[data-screen="player"]');
+    // Pull the strip down: a short pull springs back, a long one closes.
+    await page.waitForTimeout(450);
+    const pull = async dy => {
+      const b = await page.locator('.grab').boundingBox();
+      await page.mouse.move(b.x + 20, b.y + 2);
+      await page.mouse.down();
+      await page.waitForTimeout(250);
+      await page.mouse.move(b.x + 20, b.y + 2 + dy, { steps: 4 });
+      await page.mouse.up();
+      await page.waitForTimeout(450);
+    };
+    await pull(40);
+    const stays = await page.isVisible('.panel.open');
+    await pull(160);
+    step('pull down closes the panel, a short pull does not', stays && !(await page.$('.panel.open')) && !(await page.isVisible('.panel')));
     step('player lists it', (await text('.layers')).includes('Розовый шум'), await text('.layers'));
     await go('settings');
     step('set size in megabytes of the language', (await page.textContent('.view')).includes('МБ'));

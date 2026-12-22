@@ -22,6 +22,10 @@ import { DICTS, lang, sceneName, setLang, sourceName, sourceNote, t, type Messag
 declare const __BUILD__: string;
 export const BUILD = __BUILD__;
 
+/** Panels slide up over the player; the player stays on the page below (R09). */
+const PANELS = ['mixer', 'library', 'timer'] as const;
+type PanelScreen = (typeof PANELS)[number];
+const isPanel = (s: Screen): s is PanelScreen => (PANELS as readonly string[]).includes(s);
 type Screen = 'gallery' | 'player' | 'mixer' | 'library' | 'timer' | 'collection' | 'settings';
 
 const store = localStorage;
@@ -42,6 +46,9 @@ let category: Category | 'all' = 'all';
 let collectionTab: 'mine' | 'catalog' = 'mine';
 let comparing = false;
 let dragging = false;
+/** One undo step per slider stroke (R38), taken when the value first moves. */
+let strokeMarked = false;
+let keyHeld = false;
 let offline: OfflineState = 'checking';
 let offlineDetail = '';
 let manifest: BuildManifest | null = null;
@@ -216,7 +223,7 @@ function go(next: Screen): void {
   screen = next;
   document.querySelectorAll('#toasts [data-passing]').forEach(n => n.remove());
   render();
-  root.querySelector('.view')?.scrollTo(0, 0);
+  root.querySelector(isPanel(next) ? '.pbody' : '.view')?.scrollTo(0, 0);
 }
 
 /** Switch composition: glide while playing (R05), keep pause and the timer. */
@@ -254,10 +261,13 @@ function toggleLayer(source: SourceId): void {
     const l = r.layers.find(x => x.source === source);
     if (l) l.on = !l.on;
   });
-  settings.selected = source;
-  saveSettings();
   const l = current().layers.find(x => x.source === source);
   journal.add('layer', { source, on: l?.on, level: l?.level });
+}
+
+function removeLayer(source: SourceId): void {
+  edit(r => { r.layers = r.layers.filter(l => l.source !== source); });
+  journal.add('layer-remove', { source, from: 'mixer' });
 }
 
 function libraryTap(source: SourceId): void {
@@ -266,7 +276,6 @@ function libraryTap(source: SourceId): void {
     if (has) r.layers = r.layers.filter(l => l.source !== source);
     else r.layers.push({ source, level: SOURCES[source].start, on: true });
   });
-  if (!has) { settings.selected = source; saveSettings(); }
   journal.add(has ? 'layer-remove' : 'layer-add', { source });
 }
 
@@ -295,20 +304,104 @@ function render(): void {
   if (!col) return;
   const recipe = current();
   if (shownScene !== recipe.scene) setBackground(recipe.scene);
-  const view = ({
-    gallery: galleryHtml, player: playerHtml, mixer: mixerHtml, library: libraryHtml,
-    timer: timerHtml, collection: collectionHtml, settings: settingsHtml,
-  } as Record<Screen, () => string>)[screen]();
+  const base = isPanel(screen) ? 'player' : screen;
+  const view = { gallery: galleryHtml, player: playerHtml, collection: collectionHtml, settings: settingsHtml }[base]();
   const old = root.querySelector('.view');
-  const keep = old && old.getAttribute('data-screen') === screen ? old.scrollTop : 0;
+  const keep = old && old.getAttribute('data-screen') === base ? old.scrollTop : 0;
   const v = root.querySelector<HTMLElement>('.view') ?? root.appendChild(h('div', { class: 'view' }));
-  v.setAttribute('data-screen', screen);
-  v.className = 'view ' + (screen === 'player' ? 'clear' : 'dim');
+  v.setAttribute('data-screen', base);
+  v.className = 'view ' + (base === 'player' ? 'clear' : 'dim');
   v.innerHTML = view;
   v.scrollTop = keep;
+  renderPanel();
   if (screen === 'settings') paintPreview();
   live();
   setNowPlaying(nameOf(currentId), layersText(recipe) || 'Tapalog Relax');
+}
+
+// The panel over the player: a strip that shows and controls what plays (R51),
+// then the mixer, the library or the timer.
+let closing: ReturnType<typeof setTimeout> | null = null;
+function renderPanel(): void {
+  let p = root.querySelector<HTMLElement>('.panel');
+  const kind = isPanel(screen) ? screen : null;
+  if (!kind) {
+    if (!p || !p.classList.contains('open')) return;
+    const from = p.dataset.screen;
+    p.classList.remove('open');
+    p.inert = true;
+    p.style.transform = '';
+    p.removeAttribute('data-screen');
+    root.querySelector('.scrim')!.classList.remove('on');
+    root.querySelector<HTMLElement>('.view')!.inert = false;
+    root.querySelector<HTMLElement>(`.dock [data-to="${from}"]`)?.focus({ preventScroll: true });
+    // The content leaves with the panel, after it has slid away.
+    closing = setTimeout(() => { closing = null; p!.querySelector('.pbody')!.replaceChildren(); }, 400);
+    return;
+  }
+  if (!p) {
+    root.append(h('div', { class: 'scrim', 'data-act': 'go', 'data-to': 'player' }));
+    p = root.appendChild(h('section', { class: 'panel', role: 'dialog', 'aria-modal': 'true', tabindex: '-1' }));
+    p.innerHTML = `<div class="grabzone"><div class="grab"></div><div class="np">
+      <button class="pp" data-act="play" id="npPlay"></button><div class="np-text"><b id="npName"></b><span class="mini" id="npInfo"><span></span><time></time></span></div>
+      <button class="icon" data-act="go" data-to="player" id="npClose">${icon('down')}</button></div></div><div class="pbody"></div>`;
+    dragToClose(p);
+    void p.offsetHeight; // start below the edge, so the first opening slides too
+  }
+  if (closing) { clearTimeout(closing); closing = null; }
+  const opening = !p.classList.contains('open');
+  const body = p.querySelector<HTMLElement>('.pbody')!;
+  const label = t(({ mixer: 'dock.mixer', library: 'dock.sounds', timer: 'dock.timer' } as const)[kind]);
+  // A slider under the finger is never replaced.
+  if (!(dragging && p.dataset.screen === kind)) {
+    const keep = p.dataset.screen === kind ? body.scrollTop : 0;
+    const cats = body.querySelector('.scroll')?.scrollLeft ?? 0;
+    // Redrawing must not throw a keyboard user off the control in hand.
+    const a = document.activeElement as HTMLElement | null;
+    const held = a && body.contains(a) && a.tagName !== 'SELECT' && a.matches(':focus-visible') ? controlKey(a) : '';
+    body.innerHTML = { mixer: mixerHtml, library: libraryHtml, timer: timerHtml }[kind]();
+    body.scrollTop = keep;
+    body.querySelector('.scroll')?.scrollTo(cats, 0);
+    if (held) body.querySelector<HTMLElement>(held)?.focus({ preventScroll: true });
+  }
+  p.dataset.screen = kind;
+  p.setAttribute('aria-label', label);
+  p.classList.toggle('tall', kind === 'library');
+  p.querySelector('#npName')!.textContent = nameOf(currentId);
+  p.querySelector('#npClose')!.setAttribute('aria-label', t('nav.close'));
+  p.inert = false;
+  p.classList.add('open');
+  root.querySelector('.scrim')!.classList.add('on');
+  root.querySelector<HTMLElement>('.view')!.inert = true;
+  if (opening) p.focus({ preventScroll: true });
+}
+
+const controlKey = (el: HTMLElement): string => el.id ? '#' + el.id
+  : Object.entries(el.dataset).map(([k, v]) => `[data-${k}="${CSS.escape(v ?? '')}"]`).join('');
+
+/** Pull the top strip down to put the panel away; a short pull springs back. */
+function dragToClose(p: HTMLElement): void {
+  const zone = p.querySelector<HTMLElement>('.grabzone')!;
+  let from: { y: number; at: number } | null = null;
+  zone.addEventListener('pointerdown', e => {
+    if ((e.target as Element).closest('button')) return;
+    from = { y: e.clientY, at: e.timeStamp };
+    p.style.transition = 'none';
+    try { zone.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  });
+  zone.addEventListener('pointermove', e => {
+    if (from) p.style.transform = `translateY(${Math.max(0, e.clientY - from.y)}px)`;
+  });
+  const end = (e: PointerEvent) => {
+    if (!from) return;
+    const d = e.clientY - from.y, flick = d > 30 && d / Math.max(1, e.timeStamp - from.at) > 0.5;
+    from = null;
+    p.style.transition = '';
+    p.style.transform = '';
+    if (e.type === 'pointerup' && (d > 90 || flick)) go('player');
+  };
+  zone.addEventListener('pointerup', end);
+  zone.addEventListener('pointercancel', end);
 }
 
 function setBackground(scene: Recipe['scene']): void {
@@ -385,20 +478,19 @@ function playerHtml(): string {
 function mixerHtml(): string {
   const r = current();
   const dirty = col.dirty(currentId);
-  const sel = r.layers.some(l => l.source === settings.selected) ? settings.selected : r.layers[0]?.source;
   const track = (l: Recipe['layers'][number]) => {
     const name = sourceName(l.source);
-    return `<div class="track glass ${l.source === sel ? 'selected' : ''} ${l.on ? '' : 'off'}">
+    return `<div class="track glass ${l.on ? '' : 'off'}">
       <div class="head">
        <button class="toggle" data-act="toggle" data-src="${l.source}" aria-pressed="${l.on}" aria-label="${t(l.on ? 'mixer.on' : 'mixer.offLabel', { name })}">${icon(l.on ? 'check' : 'plus')}</button>
-       <button class="name" data-act="select" data-src="${l.source}" aria-expanded="${l.source === sel}"><span class="srcicon" style="--c:${sourceTint(l.source)}">${sourceIcon(l.source)}</span>${name}<br><span class="mini">${sourceNote(l.source)}</span></button>
+       <div class="name"><span class="srcicon" style="--c:${sourceTint(l.source)}">${sourceIcon(l.source)}</span>${name}<br><span class="mini">${sourceNote(l.source)}</span></div>
        <span class="pct" id="pct-${l.source}">${l.on ? l.level + '%' : t('mixer.off')}</span>
+       <button class="remove" data-act="remove" data-src="${l.source}" aria-label="${t('mixer.remove', { name })}">${icon('x')}</button>
       </div>
-      ${l.source === sel ? `<input type="range" min="0" max="100" value="${l.level}" data-level="${l.source}" aria-label="${t('mixer.level', { name })}" aria-valuetext="${l.level}%">` : ''}
+      <input type="range" min="0" max="100" value="${l.level}" data-level="${l.source}" aria-label="${t('mixer.level', { name })}" aria-valuetext="${l.level}%">
      </div>`;
   };
-  return head(nameOf(currentId)) +
-    (col.conflicts.has(currentId) ? `<p class="notice-inline">${t('mixer.conflict')}</p>` : '') +
+  return (col.conflicts.has(currentId) ? `<p class="notice-inline">${t('mixer.conflict')}</p>` : '') +
     `<div class="glass master"><span>${t('mixer.master')}</span>
       <input type="range" id="master" min="0" max="100" value="${settings.master}" aria-label="${t('mixer.master')}" aria-valuetext="${settings.master}%"><output id="masterOut">${settings.master}%</output></div>
     <div id="tracks" class="tracks">${r.layers.length ? r.layers.map(track).join('') : `<p class="mini">${t('mixer.empty')}</p>`}</div>
@@ -419,9 +511,9 @@ function libraryHtml(): string {
   const r = current();
   const cats: (Category | 'all')[] = ['all', ...CATEGORIES];
   const list = SOURCE_IDS.filter(id => category === 'all' || SOURCES[id].categories.includes(category));
-  return head(t('library.title'), backTo === 'mixer' ? 'mixer' : 'player') +
-    `<div class="scroll" role="tablist">${cats.map(c => `<button class="chip ${c === category ? 'on' : ''}" role="tab" aria-selected="${c === category}" data-act="cat" data-cat="${c}">${t(('cat.' + c) as MessageKey)}</button>`).join('')}</div>
-    <p class="mini">${t('library.count', { n: r.layers.length })}</p>
+  return `<div class="scroll" role="tablist">${cats.map(c => `<button class="chip ${c === category ? 'on' : ''}" role="tab" aria-selected="${c === category}" data-act="cat" data-cat="${c}">${t(('cat.' + c) as MessageKey)}</button>`).join('')}</div>
+    <div class="libhead"><p class="mini">${t('library.count', { n: r.layers.length })}</p>
+     ${backTo === 'mixer' ? `<button class="chip back" data-act="go" data-to="mixer">${icon('back')} ${t('dock.mixer')}</button>` : ''}</div>
     <div class="soundgrid">${list.map(id => {
       const on = r.layers.some(l => l.source === id);
       return `<button class="soundtile ${on ? 'chosen' : ''}" data-act="lib" data-src="${id}" style="--c:${sourceTint(id)}" aria-pressed="${on}" aria-label="${sourceName(id)}: ${on ? t('library.added') : t('library.add')}">
@@ -440,8 +532,7 @@ function timerHtml(): string {
   const r = current(), tm = r.timer, locked = session.active;
   const auto = Math.min(30, tm.minutes / 2);
   const fades = [1, 3, 5, 10, 15, 20, 30, 45].filter(x => x < tm.minutes);
-  return head(t('timer.title')) +
-    `<div class="glass"><p class="mini">${t('timer.duration')}</p><div class="seg">${DURATIONS.map(m =>
+  return `<div class="glass"><p class="mini">${t('timer.duration')}</p><div class="seg">${DURATIONS.map(m =>
       `<button data-act="minutes" data-n="${m}" aria-pressed="${tm.minutes === m}" ${locked ? 'disabled' : ''}>${t('player.minutes', { n: m })}</button>`).join('')}</div></div>
     <div class="glass">
      <label class="field">${t('timer.attack')}<select id="attack" ${locked ? 'disabled' : ''}>${ATTACKS.map(s =>
@@ -603,6 +694,15 @@ function live(): void {
     play.setAttribute('aria-label', label);
     play.disabled = st === 'preparing' || (!session.active && !audible(current()));
   }
+  const np = root.querySelector<HTMLButtonElement>('.panel.open #npPlay');
+  if (np && play) {
+    np.innerHTML = play.innerHTML;
+    np.setAttribute('aria-label', play.getAttribute('aria-label')!);
+    np.disabled = play.disabled;
+    const [what, left] = root.querySelector('#npInfo')!.children;
+    what.textContent = st === 'ready' || st === 'playing' ? layersText(current()) || t('player.silent') : t(('state.' + st) as MessageKey);
+    left.textContent = time?.textContent ?? '';
+  }
   const row = root.querySelector<HTMLElement>('#sessionRow');
   if (row) row.hidden = !session.active;
   const ext = root.querySelector<HTMLButtonElement>('#extend');
@@ -736,7 +836,7 @@ root.addEventListener('click', e => {
     case 'prev': switchTo(neighbour(-1)); break;
     case 'next': switchTo(neighbour(1)); break;
     case 'toggle': toggleLayer(d.src as SourceId); render(); break;
-    case 'select': settings.selected = d.src as SourceId; saveSettings(); render(); break;
+    case 'remove': removeLayer(d.src as SourceId); render(); break;
     case 'lib': libraryTap(d.src as SourceId); render(); break;
     case 'cat': category = d.cat as Category | 'all'; render(); break;
     case 'undo': if (col.undo(currentId)) apply(); render(); break;
@@ -811,16 +911,18 @@ root.addEventListener('change', e => {
   if (el.id === 'fade') { edit(r => { r.timer.fade = el.value === 'auto' ? 'auto' : Number(el.value) * 60; }); render(); }
   if (el.matches('input[type=range]')) {
     dragging = false;
+    if (!keyHeld) strokeMarked = false;
     if (el.id === 'master') saveSettings();
     if (el.dataset.level) journal.add('level', { source: el.dataset.level, level: Number(el.value) });
     render();
   }
 });
 
-// A drag is one undo step (R38): mark on press, unrecorded moves after.
+// A drag is one undo step (R38): recorded with the first move, so a touch
+// that moves nothing leaves no empty step.
 root.addEventListener('pointerdown', e => {
   const el = e.target as HTMLElement;
-  if (el.matches('input[data-level]')) { dragging = true; col.mark(currentId); }
+  if (el.matches('input[type=range]')) { dragging = true; strokeMarked = keyHeld = false; }
   const cmp = el.closest<HTMLElement>('#compare');
   if (cmp) {
     e.preventDefault();
@@ -831,12 +933,15 @@ root.addEventListener('pointerdown', e => {
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
   root.addEventListener(type, e => { if ((e.target as Element).closest?.('#compare')) stopCompare(); }, true);
 }
+// The finger is up: a touch without a move sends no «change».
+for (const type of ['pointerup', 'pointercancel'] as const) addEventListener(type, () => { dragging = false; });
 root.addEventListener('keydown', e => {
   const el = e.target as HTMLElement;
+  if (e.key === 'Escape' && isPanel(screen)) { go('player'); return; }
   if (el.id === 'compare' && (e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); startCompare(); }
-  if (el.matches('input[data-level]') && !e.repeat && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) col.mark(currentId);
+  if (el.matches('input[data-level]') && !e.repeat && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(e.key)) { keyHeld = true; strokeMarked = false; }
 });
-root.addEventListener('keyup', e => { if ((e.target as HTMLElement).id === 'compare') stopCompare(); });
+root.addEventListener('keyup', e => { keyHeld = false; if ((e.target as HTMLElement).id === 'compare') stopCompare(); });
 root.addEventListener('contextmenu', e => { if ((e.target as Element).closest('#compare')) e.preventDefault(); });
 
 root.addEventListener('input', e => {
@@ -856,6 +961,9 @@ root.addEventListener('input', e => {
   const src = el.dataset.level as SourceId | undefined;
   if (!src) return;
   const v = el.valueAsNumber;
+  // iOS may cancel the pointer while the slider still moves.
+  dragging = true;
+  if (!strokeMarked) { strokeMarked = true; col.mark(currentId); }
   edit(r => {
     const l = r.layers.find(x => x.source === src);
     if (l) { l.level = v; if (v > 0) l.on = true; }
