@@ -1,0 +1,45 @@
+# Publishes the app at https://relax.tapalog.com/ (GitHub Pages).
+# Only by hand: Actions → Release → Run workflow. A push never publishes.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:p0
+      # Built twice and compared; prints the build id and the checksum.
+      - run: npm run release
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: release
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: https://relax.tapalog.com/
+    steps:
+      - uses: actions/deploy-pages@v5

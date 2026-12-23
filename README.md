@@ -70,7 +70,7 @@ npm run iphone
 npm run release
 ```
 
-`npm run release` makes the files for a web server in `release/`, without the P0 prototype, from a clean commit. The build id is the time and hash of the commit, so the same commit gives the same files byte for byte: the script builds twice, compares, and prints a checksum. It publishes nothing. `SMOKE_DIST=release node scripts/smoke.mjs chromium` checks that folder.
+`npm run release` makes the files for a web server in `release/`, without the P0 prototype, from a clean commit. The build id is the time and hash of the commit, so the same commit gives the same files byte for byte: the script builds twice, compares, and prints a checksum. It publishes nothing. The app goes to https://relax.tapalog.com/ only by hand: Actions → Release → Run workflow. `SMOKE_DIST=release node scripts/smoke.mjs chromium` checks that folder.
 
 `npm run dev` starts a local dev server; add `?speed=60` to the URL to watch a session on an accelerated clock (UI checks only). `npm run smoke` runs the built app in headless Chromium.
 
