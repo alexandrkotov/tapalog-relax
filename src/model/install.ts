@@ -15,6 +15,20 @@ export function installPlace(ua: string, touchPoints: number, standalone: boolea
 }
 
 /**
+ * Where Share is in Safari. The usual layout hides it: since iOS 27 in the page
+ * menu left of the address, in iOS 26 behind «•••» right of it (Apple's guide,
+ * 22.12.2026). Older ones and the iPad show the square itself.
+ */
+export type ShareWay = 'menu' | 'dots' | 'square';
+
+export function shareWay(ua: string): ShareWay {
+  if (!/iPhone|iPod/.test(ua)) return 'square';
+  // The iOS number in the name is frozen, Safari's own is not. None: a browser inside an app.
+  const v = Number(/Version\/(\d+)/.exec(ua)?.[1] ?? 27);
+  return v >= 27 ? 'menu' : v === 26 ? 'dots' : 'square';
+}
+
+/**
  * The site names its language: ?lang=ru. The home-screen app starts with a
  * storage of its own, so its manifest carries the same address (index.html).
  */

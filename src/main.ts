@@ -14,7 +14,7 @@ import { IdbOwnStore, MemoryOwnStore, OWN_NAME, ownSound, OwnSounds, type OwnSou
 import { absentSounds, BACKUP_MAX_BYTES, backupHead, backupParts, backupSounds, chosen, makeBackup, mergeSettings, planRestore, readBackup, type Backup, type PlanItem } from './model/backup.ts';
 import { readShare, shareFile, shareLink, type Shared } from './model/share.ts';
 import { cleanSettings, CLOCK_COLORS, CLOCK_STEPS, clockPercent, detectLang, GESTURES, LANGS, NIGHT_AFTER, NIGHT_MODES, SETTINGS_META, type AppSettings, type Gesture, type NightAfter, type NightMode } from './model/settings.ts';
-import { installPlace, siteLanguage } from './model/install.ts';
+import { installPlace, shareWay, siteLanguage } from './model/install.ts';
 import { Journal } from './platform/journal.ts';
 import { setupOffline, type BuildManifest, type OfflineControl, type OfflineState } from './platform/offline.ts';
 import { deviceFacts, setNowPlaying, standalone, keepStorage, watchPlatform } from './platform/platform.ts';
@@ -160,9 +160,10 @@ async function boot(): Promise<void> {
     notice(t('notice.writeFail', { what }), 'warn', undefined, true);
   });
   settings = cleanSettings(col.meta[SETTINGS_META]);
-  // The very first start, from a page of the site: go on in its language.
+  // From a page of the site: go on in its language, unless one was chosen here.
+  // The icon has the same address for good, so there only the first start counts.
   const siteLang = siteLanguage(location.search);
-  if (siteLang && !col.meta[SETTINGS_META]) { settings.language = siteLang; saveSettings(); }
+  if (siteLang && settings.language === 'auto' && (!standalone() || !col.meta[SETTINGS_META])) { settings.language = siteLang; saveSettings(); }
   atmosphere.load();
   setLang(settings.language === 'auto' ? detectLang(navigator.languages?.length ? navigator.languages : [navigator.language]) : settings.language);
   engine.setMode(settings.outputMode);
@@ -1706,12 +1707,21 @@ const installEntry = (): string => place() === 'none' ? '' :
 
 function installSheet(): void {
   const other = place() === 'other';
-  journal.add('install-steps', { place: place() });
+  const way = shareWay(navigator.userAgent);
+  journal.add('install-steps', { place: place(), way });
+  type Step = [art: string, what: string, note: string, picture?: string];
+  // Safari's bar in small, the button to press in a ring.
+  const bar = `<span class="safaribar" aria-hidden="true"><i>${icon('back')}</i><i class="address">${way === 'menu' ? `<em>${icon('menu')}</em>` : icon('menu')}<span>${escape(location.hostname)}</span>${icon('reload')}</i><i>${way === 'dots' ? `<em>${icon('more')}</em>` : icon('stack')}</i></span>`;
+  const first: Step[] = way === 'square' ? [] : [[way === 'menu' ? 'menu' : 'more', t(`install.${way}`), t('install.where'), bar]];
+  const steps: Step[] = [
+    ...first,
+    ['share', t('install.s1'), t(way === 'square' ? 'install.only' : 'install.n1')],
+    ['addbox', t('install.s2'), t('install.n2')],
+    ['check', t('install.s3'), t('install.n3')],
+    ['moon', t('install.s4'), t('install.n4')],
+  ];
   sheet(t('install.title'), `${other ? `<p class="mini warnline">${t('install.other')}</p><button class="wide mint" id="installCopy">${t('install.copy')}</button>` : ''}
-    <ol class="steps">${(['share', 'addbox', 'check', 'moon'] as const).map((art, i) => {
-      const n = (i + 1) as 1 | 2 | 3 | 4;
-      return `<li>${icon(art)}<span><b>${n}. ${t(`install.s${n}`)}</b><span class="mini">${t(`install.n${n}`)}</span></span></li>`;
-    }).join('')}</ol>
+    <ol class="steps">${steps.map(([art, what, note, picture], i) => `<li>${icon(art)}<span><b>${i + 1}. ${what}</b><span class="mini">${note}</span>${picture ?? ''}</span></li>`).join('')}</ol>
     <button class="wide ${other ? '' : 'mint'}" id="installOk">${t('install.ok')}</button>`, s => {
     s.querySelector<HTMLButtonElement>('#installOk')!.onclick = closeSheet;
     const copy = s.querySelector<HTMLButtonElement>('#installCopy');

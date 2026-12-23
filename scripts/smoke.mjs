@@ -1465,7 +1465,7 @@ async function installSmoke(name) {
   if (name !== 'chromium') return;
   const step = stepper(name + '/install');
   const browser = await engines[name].launch();
-  const SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1';
+  const SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1';
   const phone = async (userAgent, icon = false) => {
     const context = await browser.newContext({ locale: 'en-US', viewport: { width: 393, height: 750 }, hasTouch: true, userAgent });
     if (icon) await context.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
@@ -1479,13 +1479,13 @@ async function installSmoke(name) {
     await a.goto(base + '?lang=ru');
     await a.waitForSelector('.steps');
     const steps = await a.$$eval('.steps b', n => n.map(b => b.textContent));
-    step('from the Russian site on an English phone: the steps in Russian at once', steps.length === 4 && steps[0] === '1. Нажми «Поделиться»' && steps[1].includes('На экран') && !(await a.$('#installCopy')), steps.join(' / '));
+    step('from the Russian site on an English phone: the steps in Russian at once', steps.length === 5 && steps[0].includes('слева от адреса') && steps[1] === '2. Нажми «Поделиться»' && steps[2].includes('На экран') && !!(await a.$('.safaribar .address em')) && !(await a.$('#installCopy')), steps.join(' / '));
     const manifest = await a.evaluate(async () => { const url = document.querySelector('link[rel=manifest]').href; const m = await (await fetch(url)).json(); return { start: new URL(m.start_url, url).href, scope: new URL(m.scope, url).href, lang: m.lang, icons: m.icons.length }; });
     step('the icon will open the same language', manifest.start === base + '?lang=ru' && manifest.scope === base && manifest.lang === 'ru' && manifest.icons === 2, manifest.start);
     await a.click('#installOk');
     step('the gallery keeps the way to the steps', !(await a.$('.sheet')) && (await a.textContent('.install')).includes('Установить на iPhone') && (await a.textContent('h1')) === 'Где отдохнём?');
     await a.click('.install');
-    step('open again by a tap', (await a.$$('.steps li')).length === 4);
+    step('open again by a tap', (await a.$$('.steps li')).length === 5);
     await a.click('.sheet [data-close]');
     await a.click('[data-act="open"]');
     await a.click('.top [data-to="settings"]');
@@ -1505,11 +1505,21 @@ async function installSmoke(name) {
     await b.waitForSelector('.tile');
     step('from the icon: Ukrainian, no steps, also without a network', await b.evaluate(() => document.documentElement.lang) === 'uk' && !(await b.$('.sheet')) && !(await b.$('.install')));
 
-    const c = await phone(SAFARI.replace('Version/26.0 ', '').replace(' Safari/604.1', ' Instagram 390.0'));
+    const c = await phone(SAFARI.replace('Version/27.2 ', '').replace(' Safari/604.1', ' Instagram 390.0'));
     await c.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async x => { window.__copied = x; } } }));
     await c.goto(base + '?lang=es');
     await c.click('#installCopy');
     step('inside a messenger: the address for Safari', await c.evaluate(() => window.__copied) === base + '?lang=es');
+
+    // Been here in Safari before, in the language of the phone; then the site.
+    const e = await phone(SAFARI.replace('27.2', '26.0'));
+    await e.goto(base);
+    await e.click('[data-act="open"]');
+    await e.waitForSelector('.dock');
+    await e.waitForTimeout(400);
+    await e.goto(base + '?lang=ru');
+    await e.waitForSelector('.steps');
+    step('visited before in English: from the Russian site the steps are in Russian; iOS 26: «•••»', (await e.textContent('.steps b')).includes('«•••» справа'), await e.textContent('.steps b'));
 
     const d = await phone(SAFARI);
     await d.goto(base);

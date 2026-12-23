@@ -494,3 +494,10 @@ a.entry{border:1px solid;color:inherit;text-decoration:none}
 .steps .ic{width:26px;height:26px;color:#8cdbd3}
 .steps b{display:block;font-size:16px;line-height:1.3}.steps .mini{display:block;margin-top:2px}
 .sheet h3:focus{outline:none}
+.safaribar{display:flex;gap:6px;align-items:center;margin-top:10px;max-width:290px;color:#0d1a22}
+.safaribar i{display:grid;place-items:center;flex:none;width:38px;height:38px;border-radius:50%;background:#8b99a6;font-style:normal}
+.safaribar .address{flex:1;min-width:0;display:flex;justify-content:space-between;gap:6px;border-radius:19px;padding:0 9px;font-size:13px}
+.safaribar .address span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.steps .safaribar .ic{width:18px;height:18px;color:inherit;flex:none}
+.safaribar em{display:grid;place-items:center;width:32px;height:32px;margin:0 -4px;border-radius:50%;background:#bcf4d6;box-shadow:0 0 0 3px #bcf4d655}
+.steps path[d^="M5 12h.01"]{stroke-width:4}
