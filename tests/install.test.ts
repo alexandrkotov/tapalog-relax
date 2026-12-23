@@ -36,10 +36,13 @@ describe('installing on the iPhone', () => {
   test('index.html picks the manifest of the same language', () => {
     const script = /<script>([\s\S]*?)<\/script>/.exec(readFileSync('index.html', 'utf8'))![1];
     const href = (search: string) => {
-      const link = { href: './app.webmanifest' };
-      new Function('location', 'document', script)({ search }, { querySelector: () => link });
-      return link.href;
+      // Safari reads the address at the moment the link is added.
+      const added: string[] = [];
+      const head = { appendChild: (m: { rel: string; href: string }) => { if (m.rel === 'manifest') added.push(m.href); } };
+      new Function('location', 'document', script)({ search }, { createElement: () => ({}), head });
+      return added.join();
     };
+    expect(readFileSync('index.html', 'utf8')).not.toMatch(/<link[^>]*manifest/);
     expect(href('?lang=ru')).toBe('./app.ru.webmanifest');
     expect(href('?speed=60&lang=es')).toBe('./app.es.webmanifest');
     for (const s of ['', '?lang=de', '?lang=../x', '?lang=rum']) expect(href(s)).toBe('./app.webmanifest');

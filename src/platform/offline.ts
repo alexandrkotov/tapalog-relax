@@ -112,8 +112,7 @@ export function setupOffline(journal: Journal, hooks: OfflineHooks, canReload: (
     // A new engine never replaces the old one during a session: the waiting
     // worker is only activated by an explicit tap while nothing plays.
     if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
-    reg.addEventListener('updatefound', () => {
-      const w = reg.installing;
+    const watch = (w: ServiceWorker | null) => {
       w?.addEventListener('statechange', () => {
         if (w.state === 'installed') {
           if (navigator.serviceWorker.controller) {
@@ -122,7 +121,11 @@ export function setupOffline(journal: Journal, hooks: OfflineHooks, canReload: (
           } else void verify();
         }
       });
-    });
+    };
+    // Opening the page may have found the new build before this line: its
+    // 'updatefound' is over by now, and it would never be offered.
+    watch(reg.installing);
+    reg.addEventListener('updatefound', () => watch(reg.installing));
     ask = () => { reg.update().catch(() => {}); };
     let asked = Date.now();
     refresh = () => {

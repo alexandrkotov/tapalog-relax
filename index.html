@@ -10,13 +10,16 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Tapalog Relax">
 <meta name="support-link" content="">
-<link rel="manifest" href="./app.webmanifest">
 <script>
 // The site opens the app with ?lang=ru. The home-screen icon starts from the
-// address in the manifest, so each language has a manifest of its own.
+// address in the manifest, so each language has a manifest of its own. Safari
+// reads the manifest once, when its link appears: changing the address of a
+// link already here does nothing (iPhone, 22.12.2026).
 (function () {
-  var l = /[?&]lang=(en|es|uk|ru)(&|$)/.exec(location.search);
-  if (l) document.querySelector('link[rel=manifest]').href = './app.' + l[1] + '.webmanifest';
+  var l = /[?&]lang=(en|es|uk|ru)(&|$)/.exec(location.search), m = document.createElement('link');
+  m.rel = 'manifest';
+  m.href = './app.' + (l ? l[1] + '.' : '') + 'webmanifest';
+  document.head.appendChild(m);
 })();
 </script>
 <link rel="icon" href="./icon-192.png" type="image/png">
