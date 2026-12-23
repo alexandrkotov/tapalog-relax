@@ -12,6 +12,8 @@ Catalog: 18 ready-made compositions of the built-in sounds on three shelves, for
 
 Sharing: a link, a QR code or a file with one composition (`src/model/share.ts`). The whole recipe is after `#` in the link, which browsers do not send to a server. The receiver sees what is inside first; nothing plays by itself. The QR encoder is the `qrcode` package (MIT), loaded only when the code is shown.
 
+Installing: on an iPhone in a browser the gallery and the settings offer the steps to the home screen (`src/model/install.ts`). A page of the site opens the app as `?lang=ru`: the steps come at once, in that language, and the home-screen icon keeps it (`app.<lang>.webmanifest`, chosen in `index.html`).
+
 About: the author's other programs, where the sounds and pictures come from, what iPhone does not let the app do, and licences (`src/ui/about.ts`). The tools for checks (journal, sound output) are hidden: five quick taps on the build line show them.
 
 Network: the app loads its own files and asks for nothing else. Playing and going through the screens makes no requests; links to other sites open only on a tap.

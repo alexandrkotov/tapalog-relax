@@ -14,6 +14,7 @@ import { IdbOwnStore, MemoryOwnStore, OWN_NAME, ownSound, OwnSounds, type OwnSou
 import { absentSounds, BACKUP_MAX_BYTES, backupHead, backupParts, backupSounds, chosen, makeBackup, mergeSettings, planRestore, readBackup, type Backup, type PlanItem } from './model/backup.ts';
 import { readShare, shareFile, shareLink, type Shared } from './model/share.ts';
 import { cleanSettings, CLOCK_COLORS, CLOCK_STEPS, clockPercent, detectLang, GESTURES, LANGS, NIGHT_AFTER, NIGHT_MODES, SETTINGS_META, type AppSettings, type Gesture, type NightAfter, type NightMode } from './model/settings.ts';
+import { installPlace, siteLanguage } from './model/install.ts';
 import { Journal } from './platform/journal.ts';
 import { setupOffline, type BuildManifest, type OfflineControl, type OfflineState } from './platform/offline.ts';
 import { deviceFacts, setNowPlaying, standalone, keepStorage, watchPlatform } from './platform/platform.ts';
@@ -159,6 +160,9 @@ async function boot(): Promise<void> {
     notice(t('notice.writeFail', { what }), 'warn', undefined, true);
   });
   settings = cleanSettings(col.meta[SETTINGS_META]);
+  // The very first start, from a page of the site: go on in its language.
+  const siteLang = siteLanguage(location.search);
+  if (siteLang && !col.meta[SETTINGS_META]) { settings.language = siteLang; saveSettings(); }
   atmosphere.load();
   setLang(settings.language === 'auto' ? detectLang(navigator.languages?.length ? navigator.languages : [navigator.language]) : settings.language);
   engine.setMode(settings.outputMode);
@@ -251,6 +255,8 @@ async function boot(): Promise<void> {
   // A link opened from a message or a QR code; also while the app is open.
   openLink();
   addEventListener('hashchange', openLink);
+  // From the button «Install» on the site: the steps at once.
+  if (siteLang && place() !== 'none' && !document.querySelector('.sheet')) installSheet();
 }
 
 function armIdle(): void {
@@ -727,6 +733,7 @@ function galleryHtml(): string {
   return `<header class="top"><span></span><small class="brand">TAPALOG RELAX</small>
      ${settings.started ? `<button class="icon" data-act="go" data-to="player" aria-label="${t('nav.close')}">${icon('x')}</button>` : '<span></span>'}</header>
    <h1>${t('gallery.title')}</h1><p class="mini">${t('gallery.sub')}</p>
+   ${installEntry()}
    ${fav ? favChip(fav) : ''}
    <div class="tiles">${scenes.map(c => tile(c.id, c.id === galleryPick, 'pick')).join('')}</div>
    ${settings.started ? '' : `<button class="wide glass" data-act="quick">${icon('rain')} ${t('gallery.quick')}</button>`}
@@ -943,7 +950,7 @@ function settingsHtml(): string {
     ${'vibrate' in navigator ? `<div class="glass">${tog('haptics', settings.haptics, t('settings.haptics'))}<p class="mini">${t('settings.hapticsHint')}</p></div>` : ''}
     <button class="entry plain" data-act="go" data-to="about">${icon('info')}<span><b>${t('about.title')}</b><span class="mini">${t('about.sub')}</span></span>${icon('next')}</button>
     ${support.link ? `<a class="entry plain" id="support" href="${escape(support.link)}" target="_blank" rel="noopener noreferrer">${icon('heart')}<span><b>${t('support.title')}</b><span class="mini">${t('support.note')}</span></span>${icon('out')}</a>` : ''}
-    ${standalone() ? '' : `<p class="mini center">${t('settings.install')}</p>`}`;
+    ${installEntry()}`;
 }
 
 /** The journal, the way to the PC and the sound output: for checks, behind five taps on the build. */
@@ -1307,6 +1314,7 @@ root.addEventListener('click', e => {
       journal.add('output-mode', { mode: settings.outputMode });
       void col.flush().then(() => location.reload());
       break;
+    case 'install': installSheet(); break;
     case 'addShared': addSheet(); break;
     case 'backupSave': backupSheet(); break;
     case 'backupOpen': if (session.active) notice(t('notice.finishFirst'), 'warn'); else openBackup(); break;
@@ -1688,6 +1696,31 @@ function addSheet(): void {
     input.onkeydown = e => { if (e.key === 'Enter') ok(); };
     s.querySelector<HTMLButtonElement>('#linkFile')!.onclick = () => { closeSheet(); openBackup(); };
   });
+}
+
+// ---------- the home screen of the iPhone ----------
+const place = () => installPlace(navigator.userAgent, navigator.maxTouchPoints, standalone());
+
+const installEntry = (): string => place() === 'none' ? '' :
+  `<button class="entry plain install" data-act="install">${icon('download')}<span><b>${t('install.card')}</b><span class="mini">${t('install.cardNote')}</span></span>${icon('next')}</button>`;
+
+function installSheet(): void {
+  const other = place() === 'other';
+  journal.add('install-steps', { place: place() });
+  sheet(t('install.title'), `${other ? `<p class="mini warnline">${t('install.other')}</p><button class="wide mint" id="installCopy">${t('install.copy')}</button>` : ''}
+    <ol class="steps">${(['share', 'addbox', 'check', 'moon'] as const).map((art, i) => {
+      const n = (i + 1) as 1 | 2 | 3 | 4;
+      return `<li>${icon(art)}<span><b>${n}. ${t(`install.s${n}`)}</b><span class="mini">${t(`install.n${n}`)}</span></span></li>`;
+    }).join('')}</ol>
+    <button class="wide ${other ? '' : 'mint'}" id="installOk">${t('install.ok')}</button>`, s => {
+    s.querySelector<HTMLButtonElement>('#installOk')!.onclick = closeSheet;
+    const copy = s.querySelector<HTMLButtonElement>('#installCopy');
+    if (copy) copy.onclick = () => void navigator.clipboard.writeText(location.origin + location.pathname + '?lang=' + lang()).then(() => { closeSheet(); notice(t('install.copied')); }, () => notice(t('notice.copyFail'), 'warn'));
+  });
+  // Opens of its own accord too: start at the title, without a ring on a button.
+  const title = document.querySelector<HTMLElement>('.sheet h3')!;
+  title.tabIndex = -1;
+  title.focus();
 }
 
 // ---------- journal export ----------

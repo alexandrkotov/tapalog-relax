@@ -488,3 +488,9 @@ output{color:#adc5d7}
 .about-build{background:none;border:0;color:#adc5d7;font-size:14px;min-height:44px;width:100%;overflow-wrap:anywhere;touch-action:manipulation}
 a.entry{border:1px solid;color:inherit;text-decoration:none}
 .entry.plain{background:#0e2230b3;border-color:#ffffff26}.entry.plain>.ic:first-child{color:#8cdbd3}
+/* Install on iPhone: the steps after the site's button. */
+.steps{list-style:none;margin:2px 0;padding:0;display:grid;gap:12px}
+.steps li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:12px;align-items:start}
+.steps .ic{width:26px;height:26px;color:#8cdbd3}
+.steps b{display:block;font-size:16px;line-height:1.3}.steps .mini{display:block;margin-top:2px}
+.sheet h3:focus{outline:none}

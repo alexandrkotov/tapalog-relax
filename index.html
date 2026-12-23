@@ -11,6 +11,14 @@
 <meta name="apple-mobile-web-app-title" content="Tapalog Relax">
 <meta name="support-link" content="">
 <link rel="manifest" href="./app.webmanifest">
+<script>
+// The site opens the app with ?lang=ru. The home-screen icon starts from the
+// address in the manifest, so each language has a manifest of its own.
+(function () {
+  var l = /[?&]lang=(en|es|uk|ru)(&|$)/.exec(location.search);
+  if (l) document.querySelector('link[rel=manifest]').href = './app.' + l[1] + '.webmanifest';
+})();
+</script>
 <link rel="icon" href="./icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="./apple-touch-icon.png">
 <title>Tapalog Relax</title>

@@ -1460,7 +1460,68 @@ async function networkSmoke(name) {
   site.close();
 }
 
-const scenarios = { backup: backupSmoke, share: shareSmoke, own: ownSmoke, scene: sceneSmoke, map: mapSmoke, night: nightSmoke, atmosphere: atmosphereSmoke, catalog: catalogSmoke, update: updateSmoke, about: aboutSmoke, upgrade: upgradeSmoke, network: networkSmoke };
+/** From the site's button to the home screen of the iPhone: language and steps. */
+async function installSmoke(name) {
+  if (name !== 'chromium') return;
+  const step = stepper(name + '/install');
+  const browser = await engines[name].launch();
+  const SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1';
+  const phone = async (userAgent, icon = false) => {
+    const context = await browser.newContext({ locale: 'en-US', viewport: { width: 393, height: 750 }, hasTouch: true, userAgent });
+    if (icon) await context.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    page.on('pageerror', e => step('no page errors', false, String(e)));
+    return page;
+  };
+  try {
+    const a = await phone(SAFARI);
+    await a.goto(base + '?lang=ru');
+    await a.waitForSelector('.steps');
+    const steps = await a.$$eval('.steps b', n => n.map(b => b.textContent));
+    step('from the Russian site on an English phone: the steps in Russian at once', steps.length === 4 && steps[0] === '1. Нажми «Поделиться»' && steps[1].includes('На экран') && !(await a.$('#installCopy')), steps.join(' / '));
+    const manifest = await a.evaluate(async () => { const url = document.querySelector('link[rel=manifest]').href; const m = await (await fetch(url)).json(); return { start: new URL(m.start_url, url).href, scope: new URL(m.scope, url).href, lang: m.lang, icons: m.icons.length }; });
+    step('the icon will open the same language', manifest.start === base + '?lang=ru' && manifest.scope === base && manifest.lang === 'ru' && manifest.icons === 2, manifest.start);
+    await a.click('#installOk');
+    step('the gallery keeps the way to the steps', !(await a.$('.sheet')) && (await a.textContent('.install')).includes('Установить на iPhone') && (await a.textContent('h1')) === 'Где отдохнём?');
+    await a.click('.install');
+    step('open again by a tap', (await a.$$('.steps li')).length === 4);
+    await a.click('.sheet [data-close]');
+    await a.click('[data-act="open"]');
+    await a.click('.top [data-to="settings"]');
+    step('and in the settings', !!(await a.$('.view .install')));
+    await a.click('.view [data-act="lang"][data-lang="es"]');
+    await a.waitForFunction(() => document.documentElement.dataset.offline === 'ready', null, { timeout: 30000 });
+    await a.reload();
+    await a.waitForSelector('.view');
+    step('a language chosen in the app stays, whatever the address says', await a.evaluate(() => document.documentElement.lang) === 'es');
+
+    const b = await phone(SAFARI, true);
+    await b.goto(base + '?lang=uk');
+    await b.waitForSelector('.tile');
+    await b.waitForFunction(() => document.documentElement.dataset.offline === 'ready', null, { timeout: 30000 });
+    await b.context().setOffline(true);
+    await b.reload();
+    await b.waitForSelector('.tile');
+    step('from the icon: Ukrainian, no steps, also without a network', await b.evaluate(() => document.documentElement.lang) === 'uk' && !(await b.$('.sheet')) && !(await b.$('.install')));
+
+    const c = await phone(SAFARI.replace('Version/26.0 ', '').replace(' Safari/604.1', ' Instagram 390.0'));
+    await c.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async x => { window.__copied = x; } } }));
+    await c.goto(base + '?lang=es');
+    await c.click('#installCopy');
+    step('inside a messenger: the address for Safari', await c.evaluate(() => window.__copied) === base + '?lang=es');
+
+    const d = await phone(SAFARI);
+    await d.goto(base);
+    await d.waitForSelector('.tile');
+    step('not from the site: no window of its own accord, the language of the phone', !(await d.$('.sheet')) && !!(await d.$('.install')) && await d.evaluate(() => document.documentElement.lang) === 'en');
+  } catch (e) {
+    step('exception', false, String(e).slice(0, 400));
+  }
+  await browser.close();
+}
+
+const scenarios = { install: installSmoke, backup: backupSmoke, share: shareSmoke, own: ownSmoke, scene: sceneSmoke, map: mapSmoke, night: nightSmoke, atmosphere: atmosphereSmoke, catalog: catalogSmoke, update: updateSmoke, about: aboutSmoke, upgrade: upgradeSmoke, network: networkSmoke };
 if (only && !scenarios[only]) throw new Error('No such scenario: ' + only);
 for (const name of wanted) {
   if (only) { await scenarios[only](name); continue; }
@@ -1469,7 +1530,7 @@ for (const name of wanted) {
     (async () => { await standalone(name); await mapSmoke(name); await atmosphereSmoke(name); await nightSmoke(name); })(),
     (async () => { await run(name, 'direct'); if (name === 'chromium') await run(name, 'stream'); await sceneSmoke(name); })(),
     (async () => { await backupSmoke(name); await shareSmoke(name); await ownSmoke(name); })(),
-    (async () => { await catalogSmoke(name); await updateSmoke(name); await aboutSmoke(name); })(),
+    (async () => { await catalogSmoke(name); await updateSmoke(name); await aboutSmoke(name); await installSmoke(name); })(),
     (async () => { await upgradeSmoke(name); await networkSmoke(name); })(),
   ]);
 }

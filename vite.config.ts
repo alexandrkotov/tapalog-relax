@@ -47,6 +47,9 @@ function offline(): Plugin {
       // P0 is kept untouched as the sound reference and the fallback variant.
       // The notes next to it are not for the site.
       if (!RELEASE) cpSync('p0', join(outDir, 'p0'), { recursive: true, filter: src => !/\.test\.mjs$|\.md$/.test(src) });
+      // One manifest for each language of the site (index.html chooses).
+      const manifest = JSON.parse(readFileSync('public/app.webmanifest', 'utf8'));
+      for (const lang of ['en', 'es', 'uk', 'ru']) writeFileSync(join(outDir, `app.${lang}.webmanifest`), JSON.stringify({ ...manifest, lang, start_url: './?lang=' + lang }, null, 1));
       const files = walk(outDir)
         .map(p => relative(outDir, p).split(sep).join('/'))
         .filter(f => !f.startsWith('p0/') && f !== 'sw.js' && !f.endsWith('.map'));
