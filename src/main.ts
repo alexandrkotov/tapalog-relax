@@ -245,7 +245,7 @@ async function boot(): Promise<void> {
   addEventListener('pagehide', () => { void col.flush(); });
   addEventListener('blur', () => { if (comparing) stopCompare(); });
   // R29: the night clock comes after 30 s without a touch during a session.
-  for (const ev of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(ev, armIdle, { capture: true, passive: true });
+  for (const ev of ['pointerdown', 'pointerup', 'keydown', 'input', 'wheel']) document.addEventListener(ev, armIdle, { capture: true, passive: true });
   setInterval(clockScene, 60_000);
   let idleState = session.state;
   session.onChange(() => { if (session.state !== idleState) { idleState = session.state; armIdle(); } });
@@ -275,10 +275,9 @@ function armIdle(): void {
   idleTimer = setTimeout(() => {
     idleTimer = null;
     if (night.open) return;
-    if (screen !== 'player' || !sounding() || settings.night.mode === 'autolock' || document.querySelector('.sheet')) {
-      void keeper.keep(false, 'idle-elsewhere');
-      return;
-    }
+    // From any screen, over an open sheet too: a phone put down in the settings
+    // went black instead (iPhone, 22.12.2026). Closing the clock returns there.
+    if (document.activeElement instanceof HTMLElement && document.activeElement.matches('input,textarea,select')) document.activeElement.blur();
     night.show('idle');
   }, Math.max(500, 30000 / speed));
 }

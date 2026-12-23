@@ -628,6 +628,26 @@ async function nightSmoke(name) {
     await page.click('#night .night-buttons [data-night="exit"]');
     await page.waitForSelector('#night', { state: 'detached' });
     step('exit returns to the player, sound still on', await page.isVisible('.view[data-screen="player"]') && (await page.textContent('#state')).startsWith('Сейчас играет'));
+    // The phone put down on another screen (iPhone, 22.12.2026): no black screen instead of the clock.
+    const leave = async () => {
+      await page.waitForSelector('#night', { timeout: 5000 });
+      const held = await page.evaluate(() => window.__held);
+      await tap();
+      await page.click('#night .night-buttons:not([hidden]) [data-night="exit"]', { timeout: 3000 });
+      await page.waitForSelector('#night', { state: 'detached' });
+      return held;
+    };
+    await page.click('[data-act="go"][data-to="settings"]');
+    const heldThere = await leave();
+    step('left in the settings: the clock comes, the screen is held, closing returns there', heldThere === 1 && await page.isVisible('.view[data-screen="settings"]'), 'held ' + heldThere);
+    await page.click('.view [data-act="go"][data-to="player"]');
+    await page.click('.top [data-to="collection"]');
+    await page.click('[data-act="more"][data-id="scene:lake"]');
+    await page.waitForSelector('.sheet');
+    await leave();
+    step('left with a sheet open: the clock comes over it and leaves it as it was', await page.isVisible('.sheet') && await page.isVisible('.view[data-screen="collection"]'));
+    await page.click('.sheet [data-close]');
+    await page.click('.view [data-act="go"][data-to="player"]');
     await page.click('#play');
     const let_go = await page.waitForFunction(() => window.__held === 0, null, { timeout: 5000 }).then(() => true, () => false);
     const why = (await evs()).filter(e => e.ev === 'wakelock').pop();
